@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test:auth": "node --import tsx --test lib/auth-classification.test.ts",
     "test:works": "node --import tsx --test lib/work-assignee-reassign.test.ts lib/work-due-date-history.test.ts lib/works-board.test.ts lib/work-board-quick-actions.test.ts",
+    "test:work-notifications": "node --import tsx --test lib/work-notifications/*.test.ts",
     "test:tasks": "node --import tsx --test lib/daily-tasks.test.ts lib/task-work-link.test.ts",
     "test:assistant": "node --import tsx --test lib/assistant-v2/*.test.ts",
     "test:telegram": "node --import tsx --test lib/telegram/*.test.ts",

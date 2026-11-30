@@ -23,8 +23,13 @@ import {
   newlyAddedAssigneeIds,
   uniqueUserIds,
 } from '@/lib/work-assignee-reassign'
-import { sendWorkAssignedEmail } from '@/lib/work-assignment-email'
 import { applyDeadlineChangeInTransaction } from '@/lib/work-due-date-history'
+import {
+  buildWorkSnapshot,
+  enqueueWorkNotifications,
+  resolveStatusChangeEventType,
+  scheduleWorkNotificationProcessing,
+} from '@/lib/work-notifications'
 
 const boardFiltersSchema = z.object({
   clientId: z.string().optional(),
@@ -431,28 +436,18 @@ export async function reassignWorkOnBoard(input: unknown) {
       where: { id: workId },
       data: { assignedToUserId: nextPrimary },
     })
+
+    if (newlyAdded.length > 0) {
+      await enqueueWorkNotifications(tx, {
+        eventType: 'WORK_ASSIGNED',
+        actor: { id: user.id, name: user.name },
+        snapshot: buildWorkSnapshot(work),
+        recipientUserIds: newlyAdded,
+      })
+    }
   })
 
-  if (newlyAdded.length > 0) {
-    try {
-      const recipients = await prisma.user.findMany({
-        where: { id: { in: newlyAdded }, isActive: true },
-        select: { id: true, name: true, email: true },
-      })
-      await Promise.allSettled(
-        recipients
-          .filter((u) => !!u.email?.trim())
-          .map((u) =>
-            sendWorkAssignedEmail({
-              user: { id: u.id, name: u.name, email: u.email },
-              work,
-            })
-          )
-      )
-    } catch (emailErr) {
-      console.error('[reassignWorkOnBoard] notification error', { workId, error: emailErr })
-    }
-  }
+  if (newlyAdded.length > 0) scheduleWorkNotificationProcessing()
 
   revalidatePath('/works')
   revalidatePath(`/works/person/${fromUserId}`)
@@ -476,9 +471,15 @@ export async function moveWorkStatusOnBoard(input: unknown) {
     where: { id: workId },
     select: {
       id: true,
+      title: true,
+      description: true,
       status: true,
+      priority: true,
+      deadline: true,
       assignedToUserId: true,
       clientId: true,
+      client: { select: { name: true } },
+      category: { select: { name: true } },
       assignees: { select: { userId: true } },
     },
   })
@@ -487,11 +488,38 @@ export async function moveWorkStatusOnBoard(input: unknown) {
     return { success: true as const, archived: status === 'DONE', unchanged: true as const }
   }
 
-  const updated = await prisma.work.update({
-    where: { id: workId },
-    data: { status },
-    select: { id: true, assignedToUserId: true, clientId: true, assignees: { select: { userId: true } } },
+  const eventType = resolveStatusChangeEventType(current.status, status)
+  const recipientIds = uniqueUserIds([
+    current.assignedToUserId,
+    ...current.assignees.map((a) => a.userId),
+  ])
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.work.update({
+      where: { id: workId },
+      data: { status },
+      select: {
+        id: true,
+        assignedToUserId: true,
+        clientId: true,
+        assignees: { select: { userId: true } },
+      },
+    })
+    if (eventType && recipientIds.length > 0) {
+      await enqueueWorkNotifications(tx, {
+        eventType,
+        actor: { id: user.id, name: user.name },
+        snapshot: buildWorkSnapshot(current, {
+          previousStatus: current.status,
+          nextStatus: status,
+        }),
+        recipientUserIds: recipientIds,
+      })
+    }
+    return row
   })
+
+  scheduleWorkNotificationProcessing()
 
   revalidatePath('/works')
   if (updated.assignedToUserId) revalidatePath(`/works/person/${updated.assignedToUserId}`)
@@ -567,19 +595,45 @@ export async function reactivateWork(input: unknown) {
     where: { id: workId },
     select: {
       id: true,
+      title: true,
+      description: true,
       status: true,
+      priority: true,
+      deadline: true,
       assignedToUserId: true,
       clientId: true,
+      client: { select: { name: true } },
+      category: { select: { name: true } },
       assignees: { select: { userId: true } },
     },
   })
   if (!current) throw new Error('Lavoro non trovato')
   if (current.status !== 'DONE') throw new Error('Il lavoro non è in archivio')
 
-  await prisma.work.update({
-    where: { id: workId },
-    data: { status: 'TODO' },
+  const recipientIds = uniqueUserIds([
+    current.assignedToUserId,
+    ...current.assignees.map((a) => a.userId),
+  ])
+
+  await prisma.$transaction(async (tx) => {
+    await tx.work.update({
+      where: { id: workId },
+      data: { status: 'TODO' },
+    })
+    if (recipientIds.length > 0) {
+      await enqueueWorkNotifications(tx, {
+        eventType: 'WORK_REACTIVATED',
+        actor: { id: user.id, name: user.name },
+        snapshot: buildWorkSnapshot(current, {
+          previousStatus: 'DONE',
+          nextStatus: 'TODO',
+        }),
+        recipientUserIds: recipientIds,
+      })
+    }
   })
+
+  scheduleWorkNotificationProcessing()
 
   revalidatePath('/works')
   if (current.assignedToUserId) revalidatePath(`/works/person/${current.assignedToUserId}`)
