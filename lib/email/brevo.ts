@@ -10,6 +10,10 @@ export type SendEmailParams = {
   subject: string
   html: string
   text: string
+  /** Tag Brevo (es. work-notification). Compatibile con rinnovi/domini senza tag. */
+  tags?: string[]
+  /** Header custom per correlare notificationId / eventId. */
+  headers?: Record<string, string>
 }
 
 let brevoClient: BrevoClient | null = null
@@ -128,6 +132,8 @@ export async function sendEmail({
   subject,
   html,
   text,
+  tags,
+  headers,
 }: SendEmailParams): Promise<{ messageId?: string }> {
   const { email } = getEmailSender()
 
@@ -141,6 +147,8 @@ export async function sendEmail({
       subject,
       htmlContent: html,
       textContent: text,
+      ...(tags && tags.length > 0 ? { tags } : {}),
+      ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
     })
 
     const data = 'data' in response && response.data != null ? response.data : response

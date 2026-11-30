@@ -591,3 +591,48 @@ model PedItem {
   @@index([ownerId, status])
   @@map("ped_items")
 }
+
+/// Outbox persistente per notifiche email ciclo vita Lavori (idempotente per eventId+recipientEmail).
+model WorkNotificationOutbox {
+  id                String    @id @default(cuid())
+  eventId           String
+  /// WORK_CREATED | WORK_ASSIGNED | WORK_STATUS_CHANGED | WORK_ARCHIVED | WORK_REACTIVATED | WORK_DELETED | WORK_TEST
+  eventType         String
+  workId            String?
+  recipientUserId   String?
+  recipientEmail    String
+  payloadSnapshot   Json
+  /// PENDING | SENDING | ACCEPTED | DELIVERED | FAILED | BOUNCED | BLOCKED | SKIPPED_NO_EMAIL
+  status            String    @default("PENDING")
+  attempts          Int       @default(0)
+  maxAttempts       Int       @default(8)
+  nextAttemptAt     DateTime  @default(now())
+  providerMessageId String?
+  lastErrorCode     String?
+  lastErrorMessage  String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+
+  @@unique([eventId, recipientEmail])
+  @@index([status, nextAttemptAt])
+  @@index([recipientEmail, createdAt])
+  @@index([workId])
+  @@index([eventType, createdAt])
+  @@map("work_notification_outbox")
+}
+
+/// Deduplicazione eventi webhook Brevo transactional.
+model BrevoWebhookEvent {
+  id              String   @id @default(cuid())
+  providerEventId String   @unique
+  messageId       String?
+  event           String
+  email           String?
+  payload         Json?
+  processedAt     DateTime @default(now())
+
+  @@index([messageId])
+  @@map("brevo_webhook_events")
+}

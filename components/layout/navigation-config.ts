@@ -9,6 +9,7 @@ import {
   UserRound,
   Ellipsis,
   ListTodo,
+  Mail,
 } from 'lucide-react'
 import type { UserRole } from '@/lib/auth-dev'
 
@@ -21,6 +22,7 @@ export type NavItemId =
   | 'preventivi'
   | 'ped'
   | 'profilo'
+  | 'workNotifications'
   | 'altro'
 
 export type NavItemConfig = {
@@ -68,6 +70,12 @@ export const ADMIN_MORE_MENU_ITEMS: NavItemConfig[] = [
   { id: 'preventivi', href: '/preventivi', label: 'Preventivi', icon: FileText },
   { id: 'categories', href: '/categories', label: 'Categorie', icon: Tags },
   { id: 'profilo', href: '/profilo', label: 'Area operativa', icon: UserRound },
+  {
+    id: 'workNotifications',
+    href: '/admin/work-notifications',
+    label: 'Notifiche email Lavori',
+    icon: Mail,
+  },
 ]
 
 export function getDesktopNavItems(role: UserRole | null | undefined): NavItemConfig[] {

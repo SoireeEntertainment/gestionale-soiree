@@ -37,8 +37,10 @@ const isPublicRoute = createRouteMatcher([
   '/api/dev-users(.*)',
   '/api/health',
   '/api/integrations/telegram/webhook',
+  '/api/integrations/brevo/webhook',
   '/api/cron/telegram-assistant',
   '/api/cron/domain-renewals-alert',
+  '/api/cron/work-notifications',
 ])
 
 /**

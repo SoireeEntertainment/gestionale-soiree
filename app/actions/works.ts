@@ -8,23 +8,25 @@ import { prisma } from '@/lib/prisma'
 import { workSchema } from '@/lib/validations'
 import { parseDeadlineFromInput } from '@/lib/date-utils'
 import { dateOnlyToDbDate, formatDateOnly } from '@/lib/timeline-dates'
-import { sendWorkAssignedEmail } from '@/lib/work-assignment-email'
 import { createDefaultWorkStepsForCategory } from '@/app/actions/work-steps'
 import { applyWorkDeadlineFilter } from '@/lib/work-deadline-filter'
 import {
   applyDeadlineChangeInTransaction,
   createWorkWithDeadlineHistoryInTransaction,
 } from '@/lib/work-due-date-history'
+import {
+  buildWorkSnapshot,
+  enqueueWorkNotifications,
+  resolveStatusChangeEventType,
+  scheduleWorkNotificationProcessing,
+  uniqueIds,
+} from '@/lib/work-notifications'
 
 function parseWorkDateField(value: string | undefined | null): Date | null {
   if (!value || typeof value !== 'string' || value.trim() === '') return null
   const trimmed = value.trim().slice(0, 10)
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return dateOnlyToDbDate(trimmed)
   return parseDeadlineFromInput(value)
-}
-
-function uniqueIds(ids: Array<string | null | undefined>): string[] {
-  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
 }
 
 async function getCurrentAssigneeIdsForWork(workId: string): Promise<string[]> {
@@ -39,63 +41,21 @@ async function getCurrentAssigneeIdsForWork(workId: string): Promise<string[]> {
   return uniqueIds([row.assignedToUserId, ...row.assignees.map((a) => a.userId)])
 }
 
-async function notifyUsersAssignedToWork(workId: string, assigneeUserIds: string[]): Promise<void> {
-  const uniqueAssignees = uniqueIds(assigneeUserIds)
-  if (uniqueAssignees.length === 0) return
-
-  const [work, users] = await Promise.all([
-    prisma.work.findUnique({
-      where: { id: workId },
-      select: {
-        id: true,
-        title: true,
-        description: true,
-        status: true,
-        priority: true,
-        deadline: true,
-        client: { select: { name: true } },
-        category: { select: { name: true } },
-      },
-    }),
-    prisma.user.findMany({
-      where: { id: { in: uniqueAssignees }, isActive: true },
-      select: { id: true, name: true, email: true },
-    }),
-  ])
-  if (!work) return
-
-  const recipients = users.filter((u) => !!u.email?.trim())
-  if (recipients.length === 0) return
-
-  const results = await Promise.allSettled(
-    recipients.map((u) =>
-      sendWorkAssignedEmail({
-        user: { id: u.id, name: u.name, email: u.email },
-        work,
-      })
-    )
-  )
-
-  results.forEach((result, i) => {
-    const recipient = recipients[i]
-    if (result.status === 'fulfilled') {
-      console.info('[work-assignment-email] sent', {
-        workId: work.id,
-        userId: recipient.id,
-        email: recipient.email,
-        status: 'sent',
-        createdAt: new Date().toISOString(),
-      })
-    } else {
-      console.error('[work-assignment-email] failed', {
-        workId: work.id,
-        userId: recipient.id,
-        email: recipient.email,
-        status: 'failed',
-        createdAt: new Date().toISOString(),
-        error: result.reason instanceof Error ? result.reason.message : String(result.reason),
-      })
-    }
+async function loadWorkNotificationContext(workId: string) {
+  return prisma.work.findUnique({
+    where: { id: workId },
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      status: true,
+      priority: true,
+      deadline: true,
+      assignedToUserId: true,
+      client: { select: { name: true } },
+      category: { select: { name: true } },
+      assignees: { select: { userId: true } },
+    },
   })
 }
 
@@ -158,20 +118,35 @@ export async function createWork(data: unknown) {
         },
       })
 
+      let result = created
       if (list.length > 0) {
         await tx.workAssignee.createMany({
           data: list.map((userId) => ({ workId: created.id, userId, role: 'ASSIGNEE' })),
           skipDuplicates: true,
         })
         if (!created.assignedToUserId && list[0]) {
-          return tx.work.update({
+          result = await tx.work.update({
             where: { id: created.id },
             data: { assignedToUserId: list[0] },
             include: { client: true, category: true },
           })
         }
       }
-      return created
+
+      if (list.length > 0) {
+        const full = await tx.work.findUniqueOrThrow({
+          where: { id: result.id },
+          include: { client: true, category: true },
+        })
+        await enqueueWorkNotifications(tx, {
+          eventType: 'WORK_CREATED',
+          actor: { id: user.id, name: user.name },
+          snapshot: buildWorkSnapshot(full),
+          recipientUserIds: list,
+        })
+      }
+
+      return result
     })
   } catch (error) {
     if (
@@ -184,12 +159,7 @@ export async function createWork(data: unknown) {
     throw error
   }
 
-  // Non blocca la creazione: eventuali errori email vengono solo loggati.
-  try {
-    if (list.length > 0) await notifyUsersAssignedToWork(work.id, list)
-  } catch (emailErr) {
-    console.error('[createWork] notification error', { workId: work.id, error: emailErr })
-  }
+  if (list.length > 0) scheduleWorkNotificationProcessing()
 
   try {
     await createDefaultWorkStepsForCategory(work.id, validated.categoryId)
@@ -216,7 +186,9 @@ export async function syncWorkAssignees(workId: string, userIds: string[]) {
   const user = await getCurrentUser()
   if (!user || !canWrite(user)) throw new Error('Non autorizzato')
 
+  const previousAssigneeIds = await getCurrentAssigneeIdsForWork(workId)
   const unique = [...new Set(userIds.filter(Boolean))]
+
   await prisma.$transaction(async (tx) => {
     await tx.workAssignee.deleteMany({ where: { workId } })
     if (unique.length > 0) {
@@ -228,8 +200,24 @@ export async function syncWorkAssignees(workId: string, userIds: string[]) {
       where: { id: workId },
       data: { assignedToUserId: unique[0] ?? null },
     })
+
+    const full = await tx.work.findUniqueOrThrow({
+      where: { id: workId },
+      include: { client: true, category: true },
+    })
+    const previousSet = new Set(previousAssigneeIds)
+    const newlyAdded = unique.filter((uid) => !previousSet.has(uid))
+    if (newlyAdded.length > 0) {
+      await enqueueWorkNotifications(tx, {
+        eventType: 'WORK_ASSIGNED',
+        actor: { id: user.id, name: user.name },
+        snapshot: buildWorkSnapshot(full),
+        recipientUserIds: newlyAdded,
+      })
+    }
   })
 
+  scheduleWorkNotificationProcessing()
   revalidatePath('/works')
   revalidatePath('/profilo')
   revalidatePath(`/works/${workId}`)
@@ -275,7 +263,13 @@ export async function updateWork(id: string, data: unknown) {
   const startDateParsed = parseWorkDateField(validated.startDate ?? undefined)
   const { assigneeUserIds, startDate: _start, deadline: _deadline, ...workFields } = validated
 
-  const previousAssigneeIds = await getCurrentAssigneeIdsForWork(id)
+  const before = await loadWorkNotificationContext(id)
+  if (!before) throw new Error('Lavoro non trovato')
+  const previousAssigneeIds = uniqueIds([
+    before.assignedToUserId,
+    ...before.assignees.map((a) => a.userId),
+  ])
+  const previousStatus = before.status
 
   const work = await prisma.$transaction(async (tx) => {
     await applyDeadlineChangeInTransaction(tx, {
@@ -293,26 +287,64 @@ export async function updateWork(id: string, data: unknown) {
         ...(startDateParsed ? { startDate: startDateParsed } : {}),
       },
     })
-    return tx.work.findUniqueOrThrow({
+
+    if (assigneeUserIds !== undefined) {
+      const unique = [...new Set(assigneeUserIds.filter(Boolean))]
+      await tx.workAssignee.deleteMany({ where: { workId: id } })
+      if (unique.length > 0) {
+        await tx.workAssignee.createMany({
+          data: unique.map((userId) => ({ workId: id, userId, role: 'ASSIGNEE' })),
+        })
+      }
+      await tx.work.update({
+        where: { id },
+        data: { assignedToUserId: unique[0] ?? workFields.assignedToUserId ?? null },
+      })
+    }
+
+    const full = await tx.work.findUniqueOrThrow({
       where: { id },
-      include: { client: true, category: true },
+      include: {
+        client: true,
+        category: true,
+        assignees: { select: { userId: true } },
+      },
     })
-  })
 
-  if (assigneeUserIds !== undefined) {
-    await syncWorkAssignees(id, assigneeUserIds)
-  }
-
-  try {
-    const currentAssigneeIds = await getCurrentAssigneeIdsForWork(id)
+    const currentAssigneeIds = uniqueIds([
+      full.assignedToUserId,
+      ...full.assignees.map((a) => a.userId),
+    ])
     const previousSet = new Set(previousAssigneeIds)
     const newlyAdded = currentAssigneeIds.filter((uid) => !previousSet.has(uid))
-    if (newlyAdded.length > 0) {
-      await notifyUsersAssignedToWork(id, newlyAdded)
+    const actor = { id: user.id, name: user.name }
+
+    const statusEvent = resolveStatusChangeEventType(previousStatus, full.status)
+    if (statusEvent) {
+      await enqueueWorkNotifications(tx, {
+        eventType: statusEvent,
+        actor,
+        snapshot: buildWorkSnapshot(full, {
+          previousStatus,
+          nextStatus: full.status,
+        }),
+        recipientUserIds: currentAssigneeIds,
+      })
     }
-  } catch (emailErr) {
-    console.error('[updateWork] notification error', { workId: id, error: emailErr })
-  }
+
+    if (newlyAdded.length > 0) {
+      await enqueueWorkNotifications(tx, {
+        eventType: 'WORK_ASSIGNED',
+        actor,
+        snapshot: buildWorkSnapshot(full),
+        recipientUserIds: newlyAdded,
+      })
+    }
+
+    return full
+  })
+
+  scheduleWorkNotificationProcessing()
 
   revalidatePath('/works')
   revalidatePath('/profilo')
@@ -368,16 +400,39 @@ export async function deleteWork(id: string) {
   const work = await prisma.work.findUnique({
     where: { id },
     select: {
+      id: true,
+      title: true,
+      description: true,
+      status: true,
+      priority: true,
+      deadline: true,
       clientId: true,
       assignedToUserId: true,
+      client: { select: { name: true } },
+      category: { select: { name: true } },
       assignees: { select: { userId: true } },
     },
   })
   if (!work) throw new Error('Lavoro non trovato')
 
-  await prisma.work.delete({
-    where: { id },
+  const recipientIds = uniqueIds([work.assignedToUserId, ...work.assignees.map((a) => a.userId)])
+
+  await prisma.$transaction(async (tx) => {
+    if (recipientIds.length > 0) {
+      await enqueueWorkNotifications(tx, {
+        eventType: 'WORK_DELETED',
+        actor: { id: user.id, name: user.name },
+        snapshot: {
+          ...buildWorkSnapshot(work, { includeWorkLink: false }),
+          includeWorkLink: false,
+        },
+        recipientUserIds: recipientIds,
+      })
+    }
+    await tx.work.delete({ where: { id } })
   })
+
+  scheduleWorkNotificationProcessing()
 
   revalidatePath('/works')
   revalidatePath(`/works/${id}`)
@@ -409,11 +464,39 @@ export async function updateWorkStatus(workId: string, status: z.infer<typeof wo
   if (!user || !canWrite(user)) throw new Error('Non autorizzato')
   const parsedStatus = workStatusSchema.parse(status)
 
-  const updated = await prisma.work.update({
-    where: { id: workId },
-    data: { status: parsedStatus },
-    select: { id: true, clientId: true },
+  const current = await loadWorkNotificationContext(workId)
+  if (!current) throw new Error('Lavoro non trovato')
+  if (current.status === parsedStatus) {
+    return { success: true, unchanged: true as const }
+  }
+
+  const eventType = resolveStatusChangeEventType(current.status, parsedStatus)
+  const recipientIds = uniqueIds([
+    current.assignedToUserId,
+    ...current.assignees.map((a) => a.userId),
+  ])
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.work.update({
+      where: { id: workId },
+      data: { status: parsedStatus },
+      include: { client: true, category: true },
+    })
+    if (eventType && recipientIds.length > 0) {
+      await enqueueWorkNotifications(tx, {
+        eventType,
+        actor: { id: user.id, name: user.name },
+        snapshot: buildWorkSnapshot(row, {
+          previousStatus: current.status,
+          nextStatus: parsedStatus,
+        }),
+        recipientUserIds: recipientIds,
+      })
+    }
+    return row
   })
+
+  scheduleWorkNotificationProcessing()
 
   revalidatePath('/works')
   revalidatePath('/ped')
