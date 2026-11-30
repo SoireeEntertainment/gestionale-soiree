@@ -3,7 +3,19 @@
   "crons": [
     {
       "path": "/api/cron/work-notifications",
-      "schedule": "*/5 * * * *"
+      "schedule": "2 * * * *"
+    },
+    {
+      "path": "/api/cron/work-notifications",
+      "schedule": "17 * * * *"
+    },
+    {
+      "path": "/api/cron/work-notifications",
+      "schedule": "32 * * * *"
+    },
+    {
+      "path": "/api/cron/work-notifications",
+      "schedule": "47 * * * *"
     },
     {
       "path": "/api/cron/domain-renewals-alert",
