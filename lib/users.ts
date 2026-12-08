@@ -3,6 +3,7 @@ import { prisma } from './prisma'
 
 /** Email degli utenti che possono essere mostrati nel selettore "Guarda PED di..." (e in altre liste PED). */
 export const ALLOWED_PED_USER_EMAILS = [
+  'alessandro@soiree.it',
   'alessia@soiree.it',
   'cristian.palazzolo@soiree.it',
   'daniele@soiree.it',
@@ -25,7 +26,7 @@ export async function getUsers() {
 }
 
 /**
- * Utenti da mostrare nel PED (dropdown "Guarda PED di..."): solo i 5 autorizzati.
+ * Utenti da mostrare nel PED (dropdown "Guarda PED di..."): solo gli email autorizzati.
  * Agente 1/2 e altri non devono comparire.
  */
 export async function getUsersForPed() {

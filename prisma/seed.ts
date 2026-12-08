@@ -4,13 +4,14 @@ import { PrismaClient } from '@prisma/client'
 const prisma = new PrismaClient()
 
 async function main() {
-  // Seed utenti: 5 Admin + 2 Agente (solo lettura clienti e preventivi)
+  // Seed utenti: Admin operativi + 2 Agente (solo lettura clienti e preventivi)
   const admins = [
     { name: 'Davide Piccolo', email: 'davide@soiree.it', role: 'ADMIN' },
     { name: 'Cristian Palazzolo', email: 'cristian.palazzolo@soiree.it', role: 'ADMIN' },
     { name: 'Enrico Cairoli', email: 'enrico@soiree.it', role: 'ADMIN' },
     { name: 'Daniele Mirante', email: 'daniele@soiree.it', role: 'ADMIN' },
     { name: 'Alessia Pilutzu', email: 'alessia@soiree.it', role: 'ADMIN' },
+    { name: 'Alessandro', email: 'alessandro@soiree.it', role: 'ADMIN' },
   ]
   const agenti = [
     { name: 'Agente 1', email: 'agente1@soiree.studio', role: 'AGENTE' },

@@ -1,7 +1,10 @@
 /**
- * Inserisce/aggiorna i 5 utenti Soirëe nel DB.
+ * Inserisce/aggiorna gli utenti Soirëe nel DB.
  * Uso: npm run db:seed   (legge DATABASE_URL da .env)
  * oppure: DATABASE_URL="postgresql://..." npx tsx scripts/seed-users.ts
+ *
+ * Per aggiungere solo Alessandro in Production (idempotente):
+ *   DATABASE_URL="postgresql://..." npx tsx scripts/ensure-user-alessandro.ts
  */
 import 'dotenv/config'
 import { PrismaClient } from '@prisma/client'
@@ -14,6 +17,7 @@ const users = [
   { name: 'Cristian Palazzolo', email: 'cristian.palazzolo@soiree.it', role: 'ADMIN' as const },
   { name: 'Daniele Mirante', email: 'daniele@soiree.it', role: 'ADMIN' as const },
   { name: 'Enrico Cairoli', email: 'enrico@soiree.it', role: 'ADMIN' as const },
+  { name: 'Alessandro', email: 'alessandro@soiree.it', role: 'ADMIN' as const },
 ]
 
 async function main() {

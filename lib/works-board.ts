@@ -28,6 +28,12 @@ export const WORKS_BOARD_TEAM = [
     emails: ['enrico@soiree.it'] as const,
     nameHints: ['Enrico Cairoli', 'Enrico'] as const,
   },
+  {
+    key: 'alessandro',
+    label: 'Alessandro',
+    emails: ['alessandro@soiree.it'] as const,
+    nameHints: ['Alessandro'] as const,
+  },
 ] as const
 
 export type WorksBoardTeamKey = (typeof WORKS_BOARD_TEAM)[number]['key']
