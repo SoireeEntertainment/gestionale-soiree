@@ -3,9 +3,11 @@ import { describe, it } from 'node:test'
 import {
   computeIsOverdue,
   getDeadlineUrgency,
+  matchBoardTeamUser,
   sortArchiveWorks,
   sortBoardWorksByDeadline,
   toDeadlineDateOnlyKey,
+  WORKS_BOARD_TEAM,
   WORKS_STATUS_BOARD_COLUMNS,
 } from './works-board'
 
@@ -109,5 +111,40 @@ describe('riattivazione semantica', () => {
     assert.equal(reactivated.status, 'TODO')
     assert.equal(reactivated.deadline, archived.deadline)
     assert.deepEqual(reactivated.assigneeUserIds, ['u1', 'u2'])
+  })
+})
+
+describe('WORKS_BOARD_TEAM / matchBoardTeamUser', () => {
+  it('include cinque colonne nell’ordine richiesto, Alessandro per email esatta', () => {
+    assert.deepEqual(
+      WORKS_BOARD_TEAM.map((m) => m.label),
+      ['Cristian', 'Davide', 'Daniele', 'Enrico', 'Alessandro']
+    )
+
+    const columns = matchBoardTeamUser([
+      { id: '1', name: 'Enrico Cairoli', email: 'enrico@soiree.it' },
+      { id: '2', name: 'Alessandro', email: 'alessandro@soiree.it' },
+      { id: '3', name: 'Davide Piccolo', email: 'davide@soiree.it' },
+      { id: '4', name: 'Cristian Palazzolo', email: 'cristian.palazzolo@soiree.it' },
+      { id: '5', name: 'Daniele Mirante', email: 'daniele@soiree.it' },
+      { id: '6', name: 'Alessia Pilutzu', email: 'alessia@soiree.it' },
+    ])
+
+    assert.deepEqual(
+      columns.map((c) => c.label),
+      ['Cristian', 'Davide', 'Daniele', 'Enrico', 'Alessandro']
+    )
+    assert.equal(columns[4].email, 'alessandro@soiree.it')
+    assert.equal(columns[4].userId, '2')
+  })
+
+  it('match prioritario email su Alessandro anche con casing diverso', () => {
+    const columns = matchBoardTeamUser([
+      { id: 'a', name: 'Altro', email: 'Alessandro@Soiree.it' },
+      { id: 'b', name: 'Alessandro', email: 'altro@soiree.it' },
+    ])
+    assert.equal(columns.length, 1)
+    assert.equal(columns[0].key, 'alessandro')
+    assert.equal(columns[0].userId, 'a')
   })
 })
