@@ -8,6 +8,10 @@ export type PedItem = {
   priority?: string
   label?: string | null
   status: string
+  ownerCompleted?: boolean
+  assigneeCompleted?: boolean
+  ownerCompletedAt?: string | Date | null
+  assigneeCompletedAt?: string | Date | null
   description?: string | null
   workId?: string | null
   isExtra?: boolean

@@ -194,7 +194,7 @@ const TEAM_OVERVIEW_USER_NAMES = [
   'Enrico Cairoli',
   'Alessia Pilutzu',
   'Cristian Palazzolo',
-  'Alessandro',
+  'Alessandro Piccolo',
 ] as const
 
 function isOverviewAdmin(user: { name: string | null }): boolean {

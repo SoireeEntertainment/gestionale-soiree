@@ -952,6 +952,7 @@ function PedCalendarInner({
         selectedCount={selectedItemIds.size}
         selectedItemIds={selectedItemIds}
         readOnly={readOnly}
+        currentUserId={currentUserId}
         marquee={marquee}
         calendarScrollRef={calendarScrollRef}
         onMarqueeStart={handleMarqueeStart}

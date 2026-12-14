@@ -1,23 +1,21 @@
 /**
- * Inserisce Alessandro nel DB in modo idempotente e mirato.
- * Non modifica altri utenti, non elimina dati, non esegue il seed completo.
+ * Allinea Alessandro Piccolo nel DB in modo idempotente e mirato.
+ * Aggiorna esclusivamente il nome dell'account esistente (email case-insensitive).
+ * Non modifica email, clerkId, ruolo, isActive, né altri utenti.
+ * Non ripristina mai il vecchio nome "Alessandro".
  *
  * Uso:
  *   DATABASE_URL="postgresql://..." npx tsx scripts/ensure-user-alessandro.ts
- *
- * clerkId resta null: al primo accesso Clerk lo collega via email verificata.
  */
 import 'dotenv/config'
 import { PrismaClient } from '@prisma/client'
 
 const prisma = new PrismaClient()
 
-const TARGET = {
-  name: 'Alessandro',
-  email: 'alessandro@soiree.it',
-  role: 'ADMIN' as const,
-  isActive: true,
-}
+const TARGET_EMAIL = 'alessandro@soiree.it'
+const TARGET_NAME = 'Alessandro Piccolo'
+/** ID noto in Production (verificato per email); usato solo come controllo, non per creare. */
+const KNOWN_PRODUCTION_ID = 'cmxenalud0000dlwtpexg8jao'
 
 async function main() {
   const url = process.env.DATABASE_URL
@@ -29,30 +27,30 @@ async function main() {
   }
 
   const existing = await prisma.user.findMany({
-    where: { email: { equals: TARGET.email, mode: 'insensitive' } },
+    where: { email: { equals: TARGET_EMAIL, mode: 'insensitive' } },
     orderBy: { createdAt: 'asc' },
   })
 
   if (existing.length > 1) {
     console.error(
-      `Trovati ${existing.length} account con email case-insensitive ${TARGET.email}. Non creo duplicati; risolvi manualmente.`
+      `Trovati ${existing.length} account con email case-insensitive ${TARGET_EMAIL}. Non creo duplicati; risolvi manualmente.`
     )
     for (const u of existing) {
-      console.error(`- id=${u.id} email=${u.email} role=${u.role} isActive=${u.isActive} clerkId=${u.clerkId ?? 'null'}`)
+      console.error(`- id=${u.id} email=${u.email} name=${u.name} role=${u.role} isActive=${u.isActive}`)
     }
     process.exit(1)
   }
 
   if (existing.length === 1) {
     const user = existing[0]
-    const needsUpdate =
-      user.email !== TARGET.email ||
-      user.name !== TARGET.name ||
-      user.role !== TARGET.role ||
-      user.isActive !== TARGET.isActive
+    if (user.id !== KNOWN_PRODUCTION_ID) {
+      console.warn(
+        `WARN: ID effettivo ${user.id} diverso dall'ID noto ${KNOWN_PRODUCTION_ID} (ok se ambiente non-Production).`
+      )
+    }
 
-    if (!needsUpdate) {
-      console.log('SKIP: Alessandro già presente e allineato')
+    if (user.name === TARGET_NAME) {
+      console.log('SKIP: Alessandro Piccolo già allineato (solo nome verificato)')
       console.log(
         JSON.stringify(
           {
@@ -70,17 +68,12 @@ async function main() {
       return
     }
 
-    // Aggiorna solo i campi richiesti per Alessandro; non tocca clerkId né altri utenti.
+    // Aggiorna esclusivamente il nome; non tocca email, ruolo, isActive, clerkId.
     const updated = await prisma.user.update({
       where: { id: user.id },
-      data: {
-        email: TARGET.email,
-        name: TARGET.name,
-        role: TARGET.role,
-        isActive: TARGET.isActive,
-      },
+      data: { name: TARGET_NAME },
     })
-    console.log('UPDATED: Alessandro allineato (clerkId invariato)')
+    console.log('UPDATED: nome → Alessandro Piccolo (altri campi invariati)')
     console.log(
       JSON.stringify(
         {
@@ -98,16 +91,16 @@ async function main() {
     return
   }
 
+  // Solo se assente: crea con nome completo (nuovi ambienti). Non inventa clerkId.
   const created = await prisma.user.create({
     data: {
-      name: TARGET.name,
-      email: TARGET.email,
-      role: TARGET.role,
-      isActive: TARGET.isActive,
-      // clerkId omesso: collegamento automatico al primo login Clerk via email
+      name: TARGET_NAME,
+      email: TARGET_EMAIL,
+      role: 'ADMIN',
+      isActive: true,
     },
   })
-  console.log('CREATED: Alessandro')
+  console.log('CREATED: Alessandro Piccolo')
   console.log(
     JSON.stringify(
       {

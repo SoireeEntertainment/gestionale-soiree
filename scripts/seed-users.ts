@@ -17,7 +17,7 @@ const users = [
   { name: 'Cristian Palazzolo', email: 'cristian.palazzolo@soiree.it', role: 'ADMIN' as const },
   { name: 'Daniele Mirante', email: 'daniele@soiree.it', role: 'ADMIN' as const },
   { name: 'Enrico Cairoli', email: 'enrico@soiree.it', role: 'ADMIN' as const },
-  { name: 'Alessandro', email: 'alessandro@soiree.it', role: 'ADMIN' as const },
+  { name: 'Alessandro Piccolo', email: 'alessandro@soiree.it', role: 'ADMIN' as const },
 ]
 
 async function main() {

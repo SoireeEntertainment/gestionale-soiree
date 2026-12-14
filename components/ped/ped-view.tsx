@@ -13,6 +13,11 @@ import { updateWorkStatus, updateWorkFromPed } from '@/app/actions/works'
 import { Button } from '@/components/ui/button'
 import { PED_ITEM_TYPE_LABELS, getISOWeekStartKey } from '@/lib/ped-utils'
 import { getEffectiveLabel, DEFAULT_LABEL, DONE_LABEL, type PedLabel } from '@/lib/pedLabels'
+import {
+  applyPersonalCompletionChange,
+  isDelegatedContent,
+  isPersonallyCompleted,
+} from '@/lib/ped-dual-completion'
 import { computePedStatsFromItems } from '@/lib/ped-stats'
 import { WORK_STATUS_META, normalizeWorkStatus, getWorkStatusMeta } from '@/lib/work-status'
 import { showToast } from '@/lib/toast'
@@ -54,10 +59,14 @@ type PedItem = {
   priority?: string
   label?: string | null
   status: string
+  ownerCompleted?: boolean
+  assigneeCompleted?: boolean
   workId?: string | null
   isExtra?: boolean
   assignedToUserId?: string | null
   assignedTo?: { id: string; name: string } | null
+  ownerId?: string
+  owner?: { id: string; name: string } | null
   client: { id: string; name: string }
   work?: { id: string; title: string } | null
   shootingReelId?: string | null
@@ -250,7 +259,14 @@ export function PedView({
   // Stats (and calendar remaining counts) compute only on deferred items — off the urgent paint path.
   // Task chips still update immediately via optimistic `items`.
   const deferredItems = useDeferredValue(itemsWithDateString)
-  const deferredStats = useMemo(() => computePedStatsFromItems(deferredItems), [deferredItems])
+  const deferredStats = useMemo(
+    () =>
+      computePedStatsFromItems(deferredItems, {
+        mode: 'personal',
+        subjectUserId: isViewingOtherUser ? viewAsUserId ?? currentUserId : currentUserId,
+      }),
+    [deferredItems, currentUserId, isViewingOtherUser, viewAsUserId]
+  )
   const workDeadlines = initialData.assignedWorkDeadlines ?? []
 
   const handleOpenAdd = useCallback((dateKey: string) => {
@@ -288,13 +304,45 @@ export function PedView({
     if (!item) return
     const previousStatus = item.status
     const previousLabel = getEffectiveLabel(item)
-
-    const newStatus = item.status === 'DONE' ? 'TODO' : 'DONE'
-    const newLabel = newStatus === 'DONE' ? DONE_LABEL : DEFAULT_LABEL
+    const ownerId = item.ownerId ?? item.owner?.id ?? currentUserId
+    const currentlyDone = isPersonallyCompleted(
+      {
+        kind: item.kind,
+        ownerId,
+        assignedToUserId: item.assignedToUserId,
+        status: item.status,
+        label: item.label,
+        ownerCompleted: item.ownerCompleted,
+        assigneeCompleted: item.assigneeCompleted,
+      },
+      currentUserId
+    )
+    const patch = applyPersonalCompletionChange(
+      {
+        kind: item.kind,
+        ownerId,
+        assignedToUserId: item.assignedToUserId,
+        status: item.status,
+        label: item.label,
+        ownerCompleted: item.ownerCompleted ?? false,
+        assigneeCompleted: item.assigneeCompleted ?? false,
+      },
+      currentUserId,
+      !currentlyDone
+    )
     const previousItems = itemsRef.current
-    // Urgent: chip updates immediately. Undo UI can lag a frame.
     setItems((prev) =>
-      prev.map((i) => (i.id === id ? { ...i, status: newStatus, label: newLabel } : i))
+      prev.map((i) =>
+        i.id === id
+          ? {
+              ...i,
+              status: patch.status,
+              label: patch.label,
+              ownerCompleted: patch.ownerCompleted,
+              assigneeCompleted: patch.assigneeCompleted,
+            }
+          : i
+      )
     )
     startTransition(() => {
       setUndoEntry({ type: 'toggleDone', itemId: id, previousStatus, previousLabel })
@@ -306,7 +354,7 @@ export function PedView({
       setUndoEntry(null)
       showToast(result.error ?? 'Errore', 'error')
     }
-  }, [])
+  }, [currentUserId])
 
   const handleMoveItem = useCallback(async (itemId: string, targetDate: string, targetIsExtra: boolean) => {
     const item = itemsRef.current.find((i) => i.id === itemId)
@@ -583,7 +631,8 @@ export function PedView({
           await reorderPedItemsInDay(undoEntry.dateKey, undoEntry.isExtra, undoEntry.orderedItemIds)
           break
         case 'toggleDone':
-          await updatePedItem(undoEntry.itemId, { status: undoEntry.previousStatus, label: undoEntry.previousLabel })
+          // Ripristina solo la propria conferma (toggle simmetrico)
+          await togglePedItemDone(undoEntry.itemId)
           break
         case 'delete':
           await createPedItem(undoEntry.item)
@@ -674,6 +723,7 @@ export function PedView({
         weekStart={weekStart}
         viewAsUserId={isViewingOtherUser ? viewAsUserId : null}
         viewAsUserName={viewAsUserName}
+        currentUserId={currentUserId}
         items={itemsWithDateString}
         readOnly={isViewingOtherUser}
         filterClientId={filterClientId}

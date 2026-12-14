@@ -11,7 +11,7 @@ async function main() {
     { name: 'Enrico Cairoli', email: 'enrico@soiree.it', role: 'ADMIN' },
     { name: 'Daniele Mirante', email: 'daniele@soiree.it', role: 'ADMIN' },
     { name: 'Alessia Pilutzu', email: 'alessia@soiree.it', role: 'ADMIN' },
-    { name: 'Alessandro', email: 'alessandro@soiree.it', role: 'ADMIN' },
+    { name: 'Alessandro Piccolo', email: 'alessandro@soiree.it', role: 'ADMIN' },
   ]
   const agenti = [
     { name: 'Agente 1', email: 'agente1@soiree.studio', role: 'AGENTE' },

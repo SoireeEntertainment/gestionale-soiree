@@ -1,12 +1,24 @@
 'use server'
 
-import { revalidatePath, unstable_cache } from 'next/cache'
+import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache'
 import { getCurrentUser, canWrite } from '@/lib/auth-dev'
 import { prisma } from '@/lib/prisma'
 import { clientSchema } from '@/lib/validations'
+import { syncClientPrimaryOwner } from '@/lib/client-assignees'
 
 const normalizeNameForDuplicate = (name: string) =>
   name.trim().toLowerCase().replace(/\s+/g, ' ')
+
+function bustClientCaches(clientId?: string) {
+  revalidatePath('/clients')
+  revalidatePath('/ped')
+  revalidatePath('/works')
+  if (clientId) {
+    revalidatePath(`/clients/${clientId}`)
+    revalidateTag(`client-${clientId}`)
+  }
+  revalidateTag('clients')
+}
 
 export async function createClient(data: unknown) {
   const user = await getCurrentUser()
@@ -23,25 +35,32 @@ export async function createClient(data: unknown) {
   )
   if (isDuplicate) throw new Error('Cliente già esistente con questo nome')
 
-  const dataForDb = {
-    name: validated.name.trim(),
-    contactName: validated.contactName?.trim() || null,
-    email: validated.email?.trim() || null,
-    phone: validated.phone?.trim() || null,
-    notes: validated.notes?.trim() || null,
-    websiteUrl: validated.websiteUrl === '' ? null : validated.websiteUrl,
-    industryCategory: validated.industryCategory?.trim() || null,
-    assignedToUserId: validated.assignedToUserId || null,
-    metaBusinessSuiteUrl: validated.metaBusinessSuiteUrl === '' ? null : validated.metaBusinessSuiteUrl,
-    gestioneInserzioniUrl: validated.gestioneInserzioniUrl === '' ? null : validated.gestioneInserzioniUrl,
+  const ownerUserId = validated.assignedToUserId || null
+  if (ownerUserId) {
+    const owner = await prisma.user.findFirst({ where: { id: ownerUserId, isActive: true } })
+    if (!owner) throw new Error('Assegnatario non valido')
   }
-  const client = await prisma.client.create({
-    data: dataForDb,
+
+  const client = await prisma.$transaction(async (tx) => {
+    const created = await tx.client.create({
+      data: {
+        name: validated.name.trim(),
+        contactName: validated.contactName?.trim() || null,
+        email: validated.email?.trim() || null,
+        phone: validated.phone?.trim() || null,
+        notes: validated.notes?.trim() || null,
+        websiteUrl: validated.websiteUrl === '' ? null : validated.websiteUrl,
+        industryCategory: validated.industryCategory?.trim() || null,
+        assignedToUserId: null,
+        metaBusinessSuiteUrl: validated.metaBusinessSuiteUrl === '' ? null : validated.metaBusinessSuiteUrl,
+        gestioneInserzioniUrl: validated.gestioneInserzioniUrl === '' ? null : validated.gestioneInserzioniUrl,
+      },
+    })
+    await syncClientPrimaryOwner(tx, created.id, ownerUserId)
+    return tx.client.findUniqueOrThrow({ where: { id: created.id } })
   })
 
-  revalidatePath('/clients')
-  revalidatePath('/ped')
-  revalidatePath('/works')
+  bustClientCaches(client.id)
   return { success: true, client }
 }
 
@@ -53,25 +72,33 @@ export async function updateClient(id: string, data: unknown) {
   }
 
   const validated = clientSchema.parse(data)
-  const dataForDb = {
-    name: validated.name.trim(),
-    contactName: validated.contactName?.trim() || null,
-    email: validated.email?.trim() || null,
-    phone: validated.phone?.trim() || null,
-    notes: validated.notes?.trim() || null,
-    websiteUrl: validated.websiteUrl === '' ? null : validated.websiteUrl,
-    industryCategory: validated.industryCategory?.trim() || null,
-    assignedToUserId: validated.assignedToUserId || null,
-    metaBusinessSuiteUrl: validated.metaBusinessSuiteUrl === '' ? null : validated.metaBusinessSuiteUrl,
-    gestioneInserzioniUrl: validated.gestioneInserzioniUrl === '' ? null : validated.gestioneInserzioniUrl,
+  const ownerUserId = validated.assignedToUserId || null
+  if (ownerUserId) {
+    const owner = await prisma.user.findFirst({ where: { id: ownerUserId, isActive: true } })
+    if (!owner) throw new Error('Assegnatario non valido')
   }
-  const client = await prisma.client.update({
-    where: { id },
-    data: dataForDb,
+
+  const client = await prisma.$transaction(async (tx) => {
+    await tx.client.update({
+      where: { id },
+      data: {
+        name: validated.name.trim(),
+        contactName: validated.contactName?.trim() || null,
+        email: validated.email?.trim() || null,
+        phone: validated.phone?.trim() || null,
+        notes: validated.notes?.trim() || null,
+        websiteUrl: validated.websiteUrl === '' ? null : validated.websiteUrl,
+        industryCategory: validated.industryCategory?.trim() || null,
+        metaBusinessSuiteUrl: validated.metaBusinessSuiteUrl === '' ? null : validated.metaBusinessSuiteUrl,
+        gestioneInserzioniUrl: validated.gestioneInserzioniUrl === '' ? null : validated.gestioneInserzioniUrl,
+      },
+    })
+    // Sempre sincronizza OWNER ↔ assignedToUserId (anche null = nessun assegnatario)
+    await syncClientPrimaryOwner(tx, id, ownerUserId)
+    return tx.client.findUniqueOrThrow({ where: { id } })
   })
 
-  revalidatePath('/clients')
-  revalidatePath(`/clients/${id}`)
+  bustClientCaches(id)
   return { success: true, client }
 }
 
@@ -175,31 +202,39 @@ export async function getClient(id: string) {
       }
     },
     ['client', id],
-    { revalidate: 60 }
+    { revalidate: 60, tags: [`client-${id}`, 'clients'] }
   )()
 }
 
-/** Se il cliente non ha ancora assegnatari, assegna l'utente come OWNER (es. quando aggiunge il cliente al PED). Chiamata da createPedItem. */
+/**
+ * Se il cliente non ha ancora un responsabile, assegna l'utente come OWNER
+ * (es. quando aggiunge il cliente al PED). Non sovrascrive una scelta manuale già presente.
+ */
 export async function ensureClientAssigneeIfNone(clientId: string, userId: string): Promise<void> {
   const client = await prisma.client.findUnique({
     where: { id: clientId },
     include: { assignees: true },
   })
   if (!client) return
-  if (client.assignees.length > 0) return
+  // Scelta manuale già presente sul FK → non toccare
   if (client.assignedToUserId) return
+  // OWNER già presente → allinea solo il FK se manca
+  const existingOwner = client.assignees.find((a) => a.role === 'OWNER')
+  if (existingOwner) {
+    if (!client.assignedToUserId) {
+      await prisma.$transaction(async (tx) => {
+        await syncClientPrimaryOwner(tx, clientId, existingOwner.userId)
+      })
+      bustClientCaches(clientId)
+    }
+    return
+  }
+  if (client.assignees.length > 0) return
 
-  await prisma.$transaction([
-    prisma.clientAssignee.create({
-      data: { clientId, userId, role: 'OWNER' },
-    }),
-    prisma.client.update({
-      where: { id: clientId },
-      data: { assignedToUserId: userId },
-    }),
-  ])
-  revalidatePath(`/clients/${clientId}`)
-  revalidatePath('/clients')
+  await prisma.$transaction(async (tx) => {
+    await syncClientPrimaryOwner(tx, clientId, userId)
+  })
+  bustClientCaches(clientId)
 }
 
 /** Overview percentuale completamento lavori per categoria (mese corrente). */

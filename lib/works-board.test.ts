@@ -123,7 +123,7 @@ describe('WORKS_BOARD_TEAM / matchBoardTeamUser', () => {
 
     const columns = matchBoardTeamUser([
       { id: '1', name: 'Enrico Cairoli', email: 'enrico@soiree.it' },
-      { id: '2', name: 'Alessandro', email: 'alessandro@soiree.it' },
+      { id: '2', name: 'Alessandro Piccolo', email: 'alessandro@soiree.it' },
       { id: '3', name: 'Davide Piccolo', email: 'davide@soiree.it' },
       { id: '4', name: 'Cristian Palazzolo', email: 'cristian.palazzolo@soiree.it' },
       { id: '5', name: 'Daniele Mirante', email: 'daniele@soiree.it' },
@@ -141,7 +141,7 @@ describe('WORKS_BOARD_TEAM / matchBoardTeamUser', () => {
   it('match prioritario email su Alessandro anche con casing diverso', () => {
     const columns = matchBoardTeamUser([
       { id: 'a', name: 'Altro', email: 'Alessandro@Soiree.it' },
-      { id: 'b', name: 'Alessandro', email: 'altro@soiree.it' },
+      { id: 'b', name: 'Alessandro Piccolo', email: 'altro@soiree.it' },
     ])
     assert.equal(columns.length, 1)
     assert.equal(columns[0].key, 'alessandro')
