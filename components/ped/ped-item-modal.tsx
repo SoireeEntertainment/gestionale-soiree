@@ -13,7 +13,7 @@ import {
   isDelegatedContent,
   isPersonallyCompleted,
 } from '@/lib/ped-dual-completion'
-import { createPedItem, updatePedItem, deletePedItem, togglePedItemDone, duplicatePedItem } from '@/app/actions/ped'
+import { createPedItem, updatePedItem, deletePedItem, setPedItemDoneForCurrentUser, duplicatePedItem } from '@/app/actions/ped'
 import { getClientShootingsForPed } from '@/app/actions/client-shootings'
 import type { PedShootingOption } from '@/lib/types/client-shootings'
 import { createClient } from '@/app/actions/clients'
@@ -312,11 +312,23 @@ export function PedItemModal({
   }
 
   const handleToggleDone = async () => {
-    if (!editItem) return
-    const result = await togglePedItemDone(editItem.id)
+    if (!editItem || !currentUserId) return
+    const myDone = isPersonallyCompleted(
+      {
+        kind: editItem.kind,
+        ownerId: editItem.ownerId ?? editItem.owner?.id ?? currentUserId,
+        assignedToUserId: editItem.assignedToUserId,
+        status: editItem.status,
+        label: editItem.label,
+        ownerCompleted: editItem.ownerCompleted,
+        assigneeCompleted: editItem.assigneeCompleted,
+      },
+      currentUserId
+    )
+    const result = await setPedItemDoneForCurrentUser(editItem.id, !myDone)
     if (result.ok) {
-      setStatus((s) => (s === 'DONE' ? 'TODO' : 'DONE'))
-      setLabel((l) => (l === DONE_LABEL ? DEFAULT_LABEL : DONE_LABEL))
+      setStatus(result.status === 'DONE' ? 'DONE' : 'TODO')
+      setLabel((result.label as PedLabel) ?? DEFAULT_LABEL)
       onSuccess ? onSuccess() : router.refresh()
     } else {
       alert(result.error ?? 'Errore')

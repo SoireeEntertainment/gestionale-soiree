@@ -10,7 +10,7 @@ import {
   duplicatePedItem,
   getPedMonth,
   setPedItemLabel,
-  togglePedItemDone,
+  setPedItemDoneForCurrentUser,
   updatePedItem,
 } from '@/app/actions/ped'
 import { formatDateItFromYmd, resolveItalianDatePhrase } from '@/lib/assistant-v2/dates'
@@ -394,14 +394,15 @@ const togglePedDone = defineTool({
     if (input.done !== undefined && input.done === personalDone) {
       return { ok: false, error: `«${item.title}» è già ${personalDone ? 'fatto da te' : 'da fare per te'}.` }
     }
-    const next = !personalDone
+    // Preferisci set esplicito: se done omesso, inverti; altrimenti usa input.done
+    const next = input.done !== undefined ? input.done : !personalDone
     const delegated = isDelegatedContent({
       kind: item.kind,
       ownerId: item.ownerId,
       assignedToUserId: item.assignedToUserId,
     })
 
-    const payload = { itemId: item.id }
+    const payload = { itemId: item.id, done: next }
     return queueWrite(ctx, 'toggle_ped_done', payload, {
       title: next ? 'Segna la tua parte PED come fatta' : 'Riapri la tua parte PED',
       summary: item.title,
@@ -422,20 +423,14 @@ const togglePedDone = defineTool({
       risk: 'medium',
     })
   },
-  commit: async (payload: { itemId: string }) => {
-    const res = await togglePedItemDone(payload.itemId)
+  commit: async (payload: { itemId: string; done: boolean }) => {
+    // Set esplicito (idempotente): non invertire se lo stato è già cambiato
+    const res = await setPedItemDoneForCurrentUser(payload.itemId, payload.done)
     if (!res.ok) return { ok: false, error: res.error ?? 'Impossibile aggiornare il contenuto PED.' }
-    const extended = res as {
-      ok: boolean
-      error?: string
-      status?: string
-      ownerCompleted?: boolean
-      assigneeCompleted?: boolean
-    }
-    const globalDone = extended.status === 'DONE'
+    const globalDone = res.status === 'DONE'
     const summary = globalDone
       ? 'La tua parte è fatta e il contenuto è complessivamente FATTO.'
-      : extended.ownerCompleted !== extended.assigneeCompleted
+      : res.ownerCompleted !== res.assigneeCompleted
         ? 'La tua parte è aggiornata; manca ancora la conferma dell’altra persona (globale ancora da fare).'
         : 'Stato del contenuto PED aggiornato.'
     return {

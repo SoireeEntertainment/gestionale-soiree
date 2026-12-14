@@ -18,6 +18,7 @@
     "test:assistant": "node --import tsx --test lib/assistant-v2/*.test.ts",
     "test:telegram": "node --import tsx --test lib/telegram/*.test.ts",
     "test:ped": "node --import tsx --test lib/ped-dual-completion.test.ts",
+    "test:ped:concurrent": "node --import tsx --test lib/ped-completion-concurrent.test.ts",
     "test:clients": "node --import tsx --test lib/client-assignees.test.ts",
     "clean": "rm -rf .next",
     "clean:dot": "find node_modules -name '._*' -type f -delete 2>/dev/null || true",
