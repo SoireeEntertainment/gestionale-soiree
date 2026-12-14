@@ -6,6 +6,12 @@
  *
  * Uso:
  *   DATABASE_URL="postgresql://..." npx tsx scripts/ensure-user-alessandro.ts
+ *   DATABASE_URL="postgresql://..." npx tsx scripts/ensure-user-alessandro.ts --update-only
+ *
+ * --update-only (consigliato in Production):
+ *   - non crea account se assente
+ *   - richiede ID = KNOWN_PRODUCTION_ID
+ *   - fallisce se ID diverso o record mancante
  */
 import 'dotenv/config'
 import { PrismaClient } from '@prisma/client'
@@ -18,6 +24,7 @@ const TARGET_NAME = 'Alessandro Piccolo'
 const KNOWN_PRODUCTION_ID = 'cmxenalud0000dlwtpexg8jao'
 
 async function main() {
+  const updateOnly = process.argv.includes('--update-only')
   const url = process.env.DATABASE_URL
   if (!url || (!url.startsWith('postgresql://') && !url.startsWith('postgres://'))) {
     console.error(
@@ -41,48 +48,31 @@ async function main() {
     process.exit(1)
   }
 
-  if (existing.length === 1) {
-    const user = existing[0]
-    if (user.id !== KNOWN_PRODUCTION_ID) {
-      console.warn(
-        `WARN: ID effettivo ${user.id} diverso dall'ID noto ${KNOWN_PRODUCTION_ID} (ok se ambiente non-Production).`
+  if (existing.length === 0) {
+    if (updateOnly) {
+      console.error(
+        `UPDATE-ONLY: nessun account con email ${TARGET_EMAIL}. Interrompo senza creare.`
       )
+      process.exit(1)
     }
-
-    if (user.name === TARGET_NAME) {
-      console.log('SKIP: Alessandro Piccolo già allineato (solo nome verificato)')
-      console.log(
-        JSON.stringify(
-          {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role,
-            isActive: user.isActive,
-            clerkId: user.clerkId,
-          },
-          null,
-          2
-        )
-      )
-      return
-    }
-
-    // Aggiorna esclusivamente il nome; non tocca email, ruolo, isActive, clerkId.
-    const updated = await prisma.user.update({
-      where: { id: user.id },
-      data: { name: TARGET_NAME },
+    const created = await prisma.user.create({
+      data: {
+        name: TARGET_NAME,
+        email: TARGET_EMAIL,
+        role: 'ADMIN',
+        isActive: true,
+      },
     })
-    console.log('UPDATED: nome → Alessandro Piccolo (altri campi invariati)')
+    console.log('CREATED: Alessandro Piccolo')
     console.log(
       JSON.stringify(
         {
-          id: updated.id,
-          name: updated.name,
-          email: updated.email,
-          role: updated.role,
-          isActive: updated.isActive,
-          clerkId: updated.clerkId,
+          id: created.id,
+          name: created.name,
+          email: created.email,
+          role: created.role,
+          isActive: created.isActive,
+          clerkId: created.clerkId,
         },
         null,
         2
@@ -91,29 +81,64 @@ async function main() {
     return
   }
 
-  // Solo se assente: crea con nome completo (nuovi ambienti). Non inventa clerkId.
-  const created = await prisma.user.create({
-    data: {
-      name: TARGET_NAME,
-      email: TARGET_EMAIL,
-      role: 'ADMIN',
-      isActive: true,
-    },
-  })
-  console.log('CREATED: Alessandro Piccolo')
-  console.log(
-    JSON.stringify(
-      {
-        id: created.id,
-        name: created.name,
-        email: created.email,
-        role: created.role,
-        isActive: created.isActive,
-        clerkId: created.clerkId,
-      },
-      null,
-      2
+  const user = existing[0]
+
+  if (updateOnly && user.id !== KNOWN_PRODUCTION_ID) {
+    console.error(
+      `UPDATE-ONLY: ID effettivo ${user.id} ≠ ID atteso ${KNOWN_PRODUCTION_ID}. Interrompo.`
     )
+    process.exit(1)
+  }
+
+  if (!updateOnly && user.id !== KNOWN_PRODUCTION_ID) {
+    console.warn(
+      `WARN: ID effettivo ${user.id} diverso dall'ID noto ${KNOWN_PRODUCTION_ID} (ok se ambiente non-Production).`
+    )
+  }
+
+  console.log(
+    'BEFORE:',
+    JSON.stringify({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      isActive: user.isActive,
+      clerkId: user.clerkId,
+    })
+  )
+
+  if (user.name === TARGET_NAME) {
+    console.log('SKIP: Alessandro Piccolo già allineato (solo nome verificato)')
+    console.log(
+      'AFTER:',
+      JSON.stringify({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+        clerkId: user.clerkId,
+      })
+    )
+    return
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: user.id },
+    data: { name: TARGET_NAME },
+  })
+  console.log('UPDATED: nome → Alessandro Piccolo (altri campi invariati)')
+  console.log(
+    'AFTER:',
+    JSON.stringify({
+      id: updated.id,
+      name: updated.name,
+      email: updated.email,
+      role: updated.role,
+      isActive: updated.isActive,
+      clerkId: updated.clerkId,
+    })
   )
 }
 

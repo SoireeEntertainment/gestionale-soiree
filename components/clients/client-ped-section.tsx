@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import { Button } from '@/components/ui/button'
 import { getPedMonthForClient } from '@/app/actions/ped'
 import {
-  togglePedItemDone,
+  setPedItemDoneForCurrentUser,
   updatePedItem,
   duplicatePedItem,
   deletePedItem,
@@ -22,6 +22,7 @@ import {
 } from '@/app/actions/ped'
 import { getISOWeekStartKey } from '@/lib/ped-utils'
 import { getEffectiveLabel } from '@/lib/pedLabels'
+import { isPersonallyCompleted } from '@/lib/ped-dual-completion'
 import { showToast } from '@/lib/toast'
 
 const PedCalendar = dynamic(
@@ -36,7 +37,7 @@ const PedItemModal = dynamic(
 type UndoEntry =
   | { type: 'move'; itemId: string; date: string; isExtra: boolean }
   | { type: 'reorder'; dateKey: string; isExtra: boolean; orderedItemIds: string[] }
-  | { type: 'toggleDone'; itemId: string; previousStatus: string; previousLabel: string }
+  | { type: 'toggleDone'; itemId: string; previousPersonalDone: boolean }
   | { type: 'delete'; item: { clientId: string; date: string; kind: string; type: string; title: string; description?: string | null; priority?: string; label?: string | null; status: string; workId?: string | null; isExtra?: boolean; assignedToUserId?: string | null } }
 
 const MONTH_NAMES = [
@@ -243,12 +244,26 @@ export function ClientPedSection({
 
   const handleToggleDone = async (id: string) => {
     const item = itemsWithDateString.find((i) => i.id === id)
-    if (item) setUndoEntry({ type: 'toggleDone', itemId: id, previousStatus: item.status, previousLabel: getEffectiveLabel(item) })
-    const result = await togglePedItemDone(id)
+    if (!item) return
+    const ownerId = item.ownerId ?? (item as { owner?: { id: string } }).owner?.id ?? currentUserId
+    const currentlyDone = isPersonallyCompleted(
+      {
+        kind: item.kind,
+        ownerId,
+        assignedToUserId: item.assignedToUserId,
+        status: item.status,
+        label: item.label,
+        ownerCompleted: (item as { ownerCompleted?: boolean }).ownerCompleted,
+        assigneeCompleted: (item as { assigneeCompleted?: boolean }).assigneeCompleted,
+      },
+      currentUserId
+    )
+    setUndoEntry({ type: 'toggleDone', itemId: id, previousPersonalDone: currentlyDone })
+    const result = await setPedItemDoneForCurrentUser(id, !currentlyDone)
     if (result.ok) {
       await refetch()
     } else {
-      if (item) setUndoEntry(null)
+      setUndoEntry(null)
       alert(result.error ?? 'Errore')
     }
   }
@@ -425,7 +440,7 @@ export function ClientPedSection({
           await reorderPedItemsInDay(undoEntry.dateKey, undoEntry.isExtra, undoEntry.orderedItemIds)
           break
         case 'toggleDone':
-          await updatePedItem(undoEntry.itemId, { status: undoEntry.previousStatus, label: undoEntry.previousLabel })
+          await setPedItemDoneForCurrentUser(undoEntry.itemId, undoEntry.previousPersonalDone)
           break
         case 'delete':
           await createPedItem(undoEntry.item)

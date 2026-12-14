@@ -102,19 +102,19 @@ export function getDualCompletionProgress(item: PedCompletionFields): {
 }
 
 /**
- * Etichetta da mostrare nel PED di un soggetto.
- * FATTO globale solo se entrambe le conferme; altrimenti non elevare a FATTO
- * solo perché una parte è completata.
+ * Etichetta da mostrare nel PED di un soggetto (vista personale).
+ * Se il soggetto ha completato la propria parte → FATTO (anche se il globale è ancora TODO).
+ * Lo stato persistito globale resta indipendente (isGloballyCompleted).
  */
 export function getDisplayLabelForSubject(item: PedCompletionFields, subjectUserId: string): PedLabel {
-  if (isGloballyCompleted(item)) return DONE_LABEL
+  if (isPersonallyCompleted(item, subjectUserId)) return DONE_LABEL
   if (isDelegatedContent(item)) {
     const effective = getEffectiveLabel(item)
     if (effective === DONE_LABEL) return DEFAULT_LABEL
     return effective
   }
-  void subjectUserId
-  return getEffectiveLabel(item)
+  const effective = getEffectiveLabel(item)
+  return effective === DONE_LABEL ? DEFAULT_LABEL : effective
 }
 
 /** Derivazione status/label aggregati da applicare al record. */
@@ -135,8 +135,9 @@ export function deriveAggregateStatusLabel(
           : current
     return { status: 'TODO', label: openLabel }
   }
-  // Non-delegato: ownerCompleted (o status legacy) guida il globale
-  const done = getOwnerCompletedFlag(item) || item.status === 'DONE'
+  // Non-delegato: se ownerCompleted è esplicito, ha precedenza sul vecchio status DONE
+  // (evita che una riapertura con ownerCompleted=false resti DONE via fallback legacy).
+  const done = getOwnerCompletedFlag(item)
   if (done) return { status: 'DONE', label: DONE_LABEL }
   const preferred = opts?.preferredOpenLabel
   const current = getEffectiveLabel(item)
@@ -248,15 +249,15 @@ export function initialCompletionOnCreate(params: {
     assignedToUserId: params.assignedToUserId,
   })
   if (delegated) {
-    // Nuova delega: anche se creato già FATTO, richiede entrambe le conferme storiche
-    // → se label FATTO in create, entrambi true (coerente con policy DONE storica).
+    // Il creatore può confermare solo la propria parte; il delegato parte sempre da fare.
+    // Globale DONE solo dopo la conferma effettiva del delegato (mai in create).
     return {
       ownerCompleted: done,
-      assigneeCompleted: done,
+      assigneeCompleted: false,
       ownerCompletedAt: done ? now : null,
-      assigneeCompletedAt: done ? now : null,
-      status: done ? 'DONE' : 'TODO',
-      label: done ? DONE_LABEL : params.label,
+      assigneeCompletedAt: null,
+      status: 'TODO',
+      label: done ? DEFAULT_LABEL : params.label === DONE_LABEL ? DEFAULT_LABEL : params.label,
     }
   }
   return {
@@ -285,6 +286,30 @@ export function completionAfterAssigneeChange(
   status: 'TODO' | 'DONE'
   label: PedLabel
 } {
+  const prevAssignee = item.assignedToUserId ?? null
+  const nextAssignee = nextAssignedToUserId ?? null
+
+  // Assegnatario invariato: non resettare check né timestamp
+  if (prevAssignee === nextAssignee) {
+    const ownerCompleted = getOwnerCompletedFlag(item)
+    const assigneeCompleted = getAssigneeCompletedFlag(item)
+    const agg = deriveAggregateStatusLabel({
+      ...item,
+      assignedToUserId: nextAssignee,
+      ownerCompleted,
+      assigneeCompleted,
+    })
+    return {
+      assignedToUserId: nextAssignee,
+      ownerCompleted,
+      assigneeCompleted,
+      ownerCompletedAt: (item.ownerCompletedAt ?? null) as Date | null,
+      assigneeCompletedAt: (item.assigneeCompletedAt ?? null) as Date | null,
+      status: agg.status,
+      label: agg.label,
+    }
+  }
+
   const ownerCompleted = getOwnerCompletedFlag(item)
   const ownerCompletedAt =
     (item as { ownerCompletedAt?: Date | null }).ownerCompletedAt ?? (ownerCompleted ? new Date() : null)

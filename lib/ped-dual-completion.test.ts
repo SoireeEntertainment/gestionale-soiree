@@ -5,6 +5,7 @@ import {
   completionAfterAssigneeChange,
   deriveAggregateStatusLabel,
   displayNameForDualCheck,
+  getDisplayLabelForSubject,
   getDualCompletionProgress,
   initialCompletionOnCreate,
   isDelegatedContent,
@@ -181,6 +182,92 @@ describe('duplicazione / create', () => {
     assert.equal(init.ownerCompleted, false)
     assert.equal(init.assigneeCompleted, false)
     assert.equal(init.status, 'TODO')
+  })
+
+  it('contenuto delegato creato con label FATTO: solo owner check, globale TODO', () => {
+    const init = initialCompletionOnCreate({
+      kind: 'CONTENT',
+      ownerId: owner,
+      assignedToUserId: assignee,
+      label: 'FATTO',
+      status: 'DONE',
+    })
+    assert.equal(init.ownerCompleted, true)
+    assert.equal(init.assigneeCompleted, false)
+    assert.equal(init.status, 'TODO')
+    assert.notEqual(init.label, 'FATTO')
+  })
+})
+
+describe('riapertura non-delegato già DONE', () => {
+  it('ownerCompleted=false ha precedenza su status DONE legacy', () => {
+    const after = applyPersonalCompletionChange(
+      {
+        kind: 'CONTENT',
+        ownerId: owner,
+        assignedToUserId: null,
+        status: 'DONE',
+        label: 'FATTO',
+        ownerCompleted: true,
+        assigneeCompleted: false,
+      },
+      owner,
+      false
+    )
+    assert.equal(after.ownerCompleted, false)
+    assert.equal(after.status, 'TODO')
+    assert.equal(after.label, 'DA_FARE')
+  })
+
+  it('WORK_TASK riapertura analoga', () => {
+    const after = applyPersonalCompletionChange(
+      {
+        kind: 'WORK_TASK',
+        ownerId: owner,
+        assignedToUserId: null,
+        status: 'DONE',
+        label: 'FATTO',
+        ownerCompleted: true,
+        assigneeCompleted: false,
+      },
+      owner,
+      false
+    )
+    assert.equal(after.status, 'TODO')
+    assert.equal(after.ownerCompleted, false)
+  })
+})
+
+describe('assignee invariato conserva check', () => {
+  it('stesso assignedToUserId non resetta assigneeCompleted', () => {
+    const item = {
+      ...delegatedBase(),
+      ownerCompleted: true,
+      assigneeCompleted: true,
+      status: 'DONE' as const,
+      label: 'FATTO',
+      ownerCompletedAt: new Date('2026-01-01'),
+      assigneeCompletedAt: new Date('2026-01-02'),
+    }
+    const next = completionAfterAssigneeChange(item, assignee)
+    assert.equal(next.ownerCompleted, true)
+    assert.equal(next.assigneeCompleted, true)
+    assert.equal(next.status, 'DONE')
+    assert.equal(next.label, 'FATTO')
+  })
+})
+
+describe('getDisplayLabelForSubject', () => {
+  it('mostra FATTO personale anche se globale ancora TODO', () => {
+    const item = {
+      ...delegatedBase(),
+      ownerCompleted: false,
+      assigneeCompleted: true,
+      status: 'TODO',
+      label: 'DA_FARE',
+    }
+    assert.equal(getDisplayLabelForSubject(item, assignee), 'FATTO')
+    assert.equal(getDisplayLabelForSubject(item, owner), 'DA_FARE')
   })
 })
 

@@ -15,6 +15,7 @@ import {
   isGloballyCompleted,
   isPersonallyCompleted,
 } from '@/lib/ped-dual-completion'
+import { setPedItemPersonalCompletionAtomic } from '@/lib/ped-completion-service'
 import { pedClientSettingSchema, pedItemCreateSchema, pedItemUpdateSchema, pedItemSetLabelSchema } from '@/lib/validations'
 import {
   markShootingReelPublishedIfNeeded,
@@ -1070,31 +1071,36 @@ export async function updatePedItem(id: string, payload: unknown) {
   }
 
   if (validated.assignedToUserId !== undefined) {
-    const assigneePatch = completionAfterAssigneeChange(
-      {
-        kind: nextKind,
-        ownerId: existing.ownerId,
-        assignedToUserId: existing.assignedToUserId,
-        status: (data.status as string) ?? existing.status,
-        label: (data.label as string) ?? existing.label,
-        ownerCompleted:
-          typeof data.ownerCompleted === 'boolean' ? data.ownerCompleted : existing.ownerCompleted,
-        assigneeCompleted:
-          typeof data.assigneeCompleted === 'boolean'
-            ? data.assigneeCompleted
-            : existing.assigneeCompleted,
-        ownerCompletedAt: existing.ownerCompletedAt,
-        assigneeCompletedAt: existing.assigneeCompletedAt,
-      },
-      validated.assignedToUserId
-    )
-    data.assignedToUserId = assigneePatch.assignedToUserId
-    data.ownerCompleted = assigneePatch.ownerCompleted
-    data.assigneeCompleted = assigneePatch.assigneeCompleted
-    data.ownerCompletedAt = assigneePatch.ownerCompletedAt
-    data.assigneeCompletedAt = assigneePatch.assigneeCompletedAt
-    data.status = assigneePatch.status
-    data.label = assigneePatch.label
+    const nextAssignee = validated.assignedToUserId
+    const prevAssignee = existing.assignedToUserId ?? null
+    data.assignedToUserId = nextAssignee
+    // Solo se la delega cambia davvero: reset check delegato / ricalcolo. Altrimenti conserva.
+    if ((nextAssignee ?? null) !== prevAssignee) {
+      const assigneePatch = completionAfterAssigneeChange(
+        {
+          kind: nextKind,
+          ownerId: existing.ownerId,
+          assignedToUserId: existing.assignedToUserId,
+          status: (data.status as string) ?? existing.status,
+          label: (data.label as string) ?? existing.label,
+          ownerCompleted:
+            typeof data.ownerCompleted === 'boolean' ? data.ownerCompleted : existing.ownerCompleted,
+          assigneeCompleted:
+            typeof data.assigneeCompleted === 'boolean'
+              ? data.assigneeCompleted
+              : existing.assigneeCompleted,
+          ownerCompletedAt: existing.ownerCompletedAt,
+          assigneeCompletedAt: existing.assigneeCompletedAt,
+        },
+        nextAssignee
+      )
+      data.ownerCompleted = assigneePatch.ownerCompleted
+      data.assigneeCompleted = assigneePatch.assigneeCompleted
+      data.ownerCompletedAt = assigneePatch.ownerCompletedAt
+      data.assigneeCompletedAt = assigneePatch.assigneeCompletedAt
+      data.status = assigneePatch.status
+      data.label = assigneePatch.label
+    }
   }
 
   const nextClientId = validated.clientId ?? existing.clientId
@@ -1174,23 +1180,12 @@ export async function setPedItemLabel(id: string, label: string): Promise<{ ok: 
 
     if (isDelegatedContent(existing) && (validated.label === DONE_LABEL || validated.label === DEFAULT_LABEL)) {
       const done = validated.label === DONE_LABEL
-      const patch = applyPersonalCompletionChange(existing, actorId, done)
-      await prisma.pedItem.update({
-        where: { id },
-        data: {
-          ownerCompleted: patch.ownerCompleted,
-          assigneeCompleted: patch.assigneeCompleted,
-          ownerCompletedAt: patch.ownerCompletedAt,
-          assigneeCompletedAt: patch.assigneeCompletedAt,
-          status: patch.status,
-          label: patch.label,
-        },
+      const patch = await setPedItemPersonalCompletionAtomic(prisma, {
+        itemId: id,
+        actorUserId: actorId,
+        done,
       })
-      await syncLinkedShootingReelAfterPedStatusChange({
-        pedItemId: id,
-        newStatus: patch.status,
-        newLabel: patch.label,
-      })
+      if (!patch.ok) return { ok: false, error: patch.error }
     } else if (isDelegatedContent(existing)) {
       // Etichetta editoriale intermedia: non forza DONE globale
       await prisma.pedItem.update({
@@ -1370,9 +1365,9 @@ export async function deletePedItem(id: string) {
 }
 
 /**
- * Imposta il completamento personale dell'utente autenticato (idempotente).
+ * Imposta il completamento personale dell'utente autenticato (idempotente, atomico).
  * Per contenuti delegati aggiorna solo ownerCompleted o assigneeCompleted dell'attore.
- * Non accetta userId dal client.
+ * Non accetta userId dal client. Usa row lock per evitare lost updates concorrenti.
  */
 export async function setPedItemDoneForCurrentUser(
   id: string,
@@ -1389,51 +1384,21 @@ export async function setPedItemDoneForCurrentUser(
     const actorId = await getOwnerId()
     if (!actorId) return { ok: false, error: 'Non autorizzato' }
 
-    const item = await prisma.pedItem.findUnique({
-      where: { id },
-      select: {
-        ownerId: true,
-        assignedToUserId: true,
-        kind: true,
-        status: true,
-        label: true,
-        ownerCompleted: true,
-        assigneeCompleted: true,
-        ownerCompletedAt: true,
-        assigneeCompletedAt: true,
-      },
-    })
-    if (!item) return { ok: false, error: 'Non trovato' }
-    if (item.ownerId !== actorId && item.assignedToUserId !== actorId) {
-      return { ok: false, error: 'Non autorizzato' }
-    }
-
-    const patch = applyPersonalCompletionChange(item, actorId, done)
-    await prisma.pedItem.update({
-      where: { id },
-      data: {
-        ownerCompleted: patch.ownerCompleted,
-        assigneeCompleted: patch.assigneeCompleted,
-        ownerCompletedAt: patch.ownerCompletedAt,
-        assigneeCompletedAt: patch.assigneeCompletedAt,
-        status: patch.status,
-        label: patch.label,
-      },
+    const result = await setPedItemPersonalCompletionAtomic(prisma, {
+      itemId: id,
+      actorUserId: actorId,
+      done,
     })
 
-    await syncLinkedShootingReelAfterPedStatusChange({
-      pedItemId: id,
-      newStatus: patch.status,
-      newLabel: patch.label,
-    })
+    if (!result.ok) return { ok: false, error: result.error }
 
     revalidatePath('/ped')
     return {
       ok: true,
-      ownerCompleted: patch.ownerCompleted,
-      assigneeCompleted: patch.assigneeCompleted,
-      status: patch.status,
-      label: patch.label,
+      ownerCompleted: result.ownerCompleted,
+      assigneeCompleted: result.assigneeCompleted,
+      status: result.status,
+      label: result.label,
     }
   } catch (err) {
     console.error('[setPedItemDoneForCurrentUser]', id, err)
@@ -1441,6 +1406,7 @@ export async function setPedItemDoneForCurrentUser(
   }
 }
 
+/** @deprecated Preferire setPedItemDoneForCurrentUser(id, done) per idempotenza. */
 export async function togglePedItemDone(id: string): Promise<{
   ok: boolean
   error?: string

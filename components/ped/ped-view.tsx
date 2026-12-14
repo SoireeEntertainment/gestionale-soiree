@@ -8,7 +8,7 @@ import { PedMonthNav } from './ped-month-nav'
 import { PedClientSettings } from './ped-client-settings'
 import { PedStats } from './ped-stats'
 import { PedMobileAgenda } from './ped-mobile-agenda'
-import { togglePedItemDone, updatePedItem, duplicatePedItem, deletePedItem, reorderPedItemsInDay, setPedItemLabel, fillPedMonth, emptyPedMonth, createPedItem, bulkMovePedItems, bulkSetPedItemLabel, bulkTogglePedItemDone, bulkDeletePedItems, getPedClientMetrics } from '@/app/actions/ped'
+import { setPedItemDoneForCurrentUser, updatePedItem, duplicatePedItem, deletePedItem, reorderPedItemsInDay, setPedItemLabel, fillPedMonth, emptyPedMonth, createPedItem, bulkMovePedItems, bulkSetPedItemLabel, bulkTogglePedItemDone, bulkDeletePedItems, getPedClientMetrics } from '@/app/actions/ped'
 import { updateWorkStatus, updateWorkFromPed } from '@/app/actions/works'
 import { Button } from '@/components/ui/button'
 import { PED_ITEM_TYPE_LABELS, getISOWeekStartKey } from '@/lib/ped-utils'
@@ -35,7 +35,7 @@ const PedItemModal = dynamic(
 type UndoEntry =
   | { type: 'move'; itemId: string; date: string; isExtra: boolean }
   | { type: 'reorder'; dateKey: string; isExtra: boolean; orderedItemIds: string[] }
-  | { type: 'toggleDone'; itemId: string; previousStatus: string; previousLabel: string }
+  | { type: 'toggleDone'; itemId: string; previousPersonalDone: boolean }
   | { type: 'delete'; item: { clientId: string; date: string; kind: string; type: string; title: string; description?: string | null; priority?: string; label?: string | null; status: string; workId?: string | null; isExtra?: boolean; assignedToUserId?: string | null } }
 
 type Client = { id: string; name: string }
@@ -302,8 +302,6 @@ export function PedView({
   const handleToggleDone = useCallback(async (id: string) => {
     const item = itemsRef.current.find((i) => i.id === id)
     if (!item) return
-    const previousStatus = item.status
-    const previousLabel = getEffectiveLabel(item)
     const ownerId = item.ownerId ?? item.owner?.id ?? currentUserId
     const currentlyDone = isPersonallyCompleted(
       {
@@ -317,6 +315,7 @@ export function PedView({
       },
       currentUserId
     )
+    const nextDone = !currentlyDone
     const patch = applyPersonalCompletionChange(
       {
         kind: item.kind,
@@ -328,7 +327,7 @@ export function PedView({
         assigneeCompleted: item.assigneeCompleted ?? false,
       },
       currentUserId,
-      !currentlyDone
+      nextDone
     )
     const previousItems = itemsRef.current
     setItems((prev) =>
@@ -345,10 +344,10 @@ export function PedView({
       )
     )
     startTransition(() => {
-      setUndoEntry({ type: 'toggleDone', itemId: id, previousStatus, previousLabel })
+      setUndoEntry({ type: 'toggleDone', itemId: id, previousPersonalDone: currentlyDone })
     })
 
-    const result = await togglePedItemDone(id)
+    const result = await setPedItemDoneForCurrentUser(id, nextDone)
     if (!result.ok) {
       setItems(previousItems)
       setUndoEntry(null)
@@ -631,8 +630,8 @@ export function PedView({
           await reorderPedItemsInDay(undoEntry.dateKey, undoEntry.isExtra, undoEntry.orderedItemIds)
           break
         case 'toggleDone':
-          // Ripristina solo la propria conferma (toggle simmetrico)
-          await togglePedItemDone(undoEntry.itemId)
+          // Ripristina il valore personale precedente (set esplicito, non toggle)
+          await setPedItemDoneForCurrentUser(undoEntry.itemId, undoEntry.previousPersonalDone)
           break
         case 'delete':
           await createPedItem(undoEntry.item)
