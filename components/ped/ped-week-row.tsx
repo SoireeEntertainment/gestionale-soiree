@@ -17,6 +17,7 @@ export type PedWeekRowProps = {
   weekendWorks: WorkDeadlineItem[]
   columnWidths: number[]
   readOnly: boolean
+  currentUserId: string
   selectedItemIds: Set<string>
   onDragOver: (e: DragEvent) => void
   onDropOnDay: (dateKey: string, e: DragEvent) => void
@@ -44,6 +45,7 @@ function PedWeekRowInner({
   weekendWorks,
   columnWidths,
   readOnly,
+  currentUserId,
   selectedItemIds,
   onDragOver,
   onDropOnDay,
@@ -82,6 +84,7 @@ function PedWeekRowInner({
           done={cell.done}
           colWidth={columnWidths[colIndex]}
           readOnly={readOnly}
+          currentUserId={currentUserId}
           selectedItemIds={selectedItemIds}
           onDragOver={onDragOver}
           onDropOnDay={onDropOnDay}
@@ -165,6 +168,7 @@ function PedWeekRowInner({
               isSelected={selectedItemIds.has(item.id)}
               isDelegated={showAsDelegated(item)}
               readOnly={readOnly}
+              currentUserId={currentUserId}
               index={index}
               dateKey={weekStartKey}
               isExtra

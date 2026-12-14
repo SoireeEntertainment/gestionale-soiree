@@ -20,6 +20,7 @@ export type PedDayColumnProps = {
   done: number
   colWidth: number
   readOnly: boolean
+  currentUserId: string
   selectedItemIds: Set<string>
   onDragOver: (e: DragEvent) => void
   onDropOnDay: (dateKey: string, e: DragEvent) => void
@@ -48,6 +49,7 @@ function PedDayColumnInner({
   total,
   colWidth,
   readOnly,
+  currentUserId,
   selectedItemIds,
   onDragOver,
   onDropOnDay,
@@ -145,6 +147,7 @@ function PedDayColumnInner({
             isSelected={selectedItemIds.has(item.id)}
             isDelegated={showAsDelegated(item)}
             readOnly={readOnly}
+            currentUserId={currentUserId}
             index={index}
             dateKey={dateKey}
             isExtra={false}
@@ -196,6 +199,7 @@ function pedDayColumnPropsAreEqual(prev: PedDayColumnProps, next: PedDayColumnPr
     prev.done === next.done &&
     prev.colWidth === next.colWidth &&
     prev.readOnly === next.readOnly &&
+    prev.currentUserId === next.currentUserId &&
     selectionForItemsUnchanged(next.items, prev.selectedItemIds, next.selectedItemIds)
   )
 }

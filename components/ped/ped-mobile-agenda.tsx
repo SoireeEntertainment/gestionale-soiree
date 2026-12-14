@@ -8,6 +8,12 @@ import { ChevronLeft, ChevronRight, MoreHorizontal, Plus, SlidersHorizontal } fr
 import { addDaysToDateString, getISOWeekStartKey, PED_ITEM_TYPE_LABELS } from '@/lib/ped-utils'
 import { getEffectiveLabel, PED_LABEL_CONFIG, PED_LABELS, type PedLabel } from '@/lib/pedLabels'
 import {
+  displayNameForDualCheck,
+  getDualCompletionProgress,
+  isDelegatedContent,
+  isPersonallyCompleted,
+} from '@/lib/ped-dual-completion'
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -28,10 +34,14 @@ type PedItem = {
   priority?: string
   label?: string | null
   status: string
+  ownerCompleted?: boolean
+  assigneeCompleted?: boolean
   workId?: string | null
   isExtra?: boolean
   assignedToUserId?: string | null
   assignedTo?: { id: string; name: string } | null
+  ownerId?: string
+  owner?: { id: string; name: string } | null
   client: { id: string; name: string }
   work?: { id: string; title: string } | null
   shootingReelId?: string | null
@@ -67,6 +77,7 @@ export function PedMobileAgenda({
   weekStart,
   viewAsUserId,
   viewAsUserName,
+  currentUserId,
   items,
   readOnly,
   filterClientId,
@@ -86,6 +97,7 @@ export function PedMobileAgenda({
   weekStart: string
   viewAsUserId?: string | null
   viewAsUserName: string
+  currentUserId: string
   items: PedItem[]
   readOnly: boolean
   filterClientId: string
@@ -237,6 +249,7 @@ export function PedMobileAgenda({
                     key={item.id}
                     item={item}
                     readOnly={readOnly}
+                    currentUserId={currentUserId}
                     onOpenEdit={onOpenEdit}
                     onToggleDone={onToggleDone}
                     onOpenMenu={() => setMenuItem(item)}
@@ -272,6 +285,7 @@ export function PedMobileAgenda({
                 key={item.id}
                 item={item}
                 readOnly={readOnly}
+                currentUserId={currentUserId}
                 onOpenEdit={onOpenEdit}
                 onToggleDone={onToggleDone}
                 onOpenMenu={() => setMenuItem(item)}
@@ -514,12 +528,14 @@ function ActionBtn({
 function MobileTaskCard({
   item,
   readOnly,
+  currentUserId,
   onOpenEdit,
   onToggleDone,
   onOpenMenu,
 }: {
   item: PedItem
   readOnly: boolean
+  currentUserId: string
   onOpenEdit: (item: PedItem) => void
   onToggleDone: (id: string) => void
   onOpenMenu: () => void
@@ -528,20 +544,73 @@ function MobileTaskCard({
   const labelConfig = PED_LABEL_CONFIG[label]
   const typeLabel = PED_ITEM_TYPE_LABELS[item.type] ?? item.type
   const isShooting = item.type === 'SHOOTING' || Boolean(item.shootingReelId)
+  const ownerId = item.ownerId ?? item.owner?.id ?? ''
+  const delegated =
+    !!ownerId &&
+    isDelegatedContent({ kind: item.kind, ownerId, assignedToUserId: item.assignedToUserId })
+  const myDone = isPersonallyCompleted(
+    {
+      kind: item.kind,
+      ownerId,
+      assignedToUserId: item.assignedToUserId,
+      status: item.status,
+      label: item.label,
+      ownerCompleted: item.ownerCompleted,
+      assigneeCompleted: item.assigneeCompleted,
+    },
+    currentUserId
+  )
+  const ownerName = item.owner?.name ?? 'Owner'
+  const assigneeName = item.assignedTo?.name ?? 'Delegato'
+  const progress = getDualCompletionProgress({
+    kind: item.kind,
+    ownerId,
+    assignedToUserId: item.assignedToUserId,
+    status: item.status,
+    label: item.label,
+    ownerCompleted: item.ownerCompleted,
+    assigneeCompleted: item.assigneeCompleted,
+  })
 
   return (
     <div className="rounded-xl border border-accent/20 bg-dark/80 p-3 min-w-0">
       <div className="flex items-start gap-2">
-        {!readOnly && (
+        {!readOnly && !delegated && (
           <label className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center">
             <input
               type="checkbox"
-              checked={item.status === 'DONE'}
+              checked={myDone}
               onChange={() => onToggleDone(item.id)}
               className="h-5 w-5 accent-[var(--accent)]"
-              aria-label={item.status === 'DONE' ? 'Segna non fatto' : 'Segna fatto'}
+              aria-label={myDone ? 'Segna non fatto' : 'Segna fatto'}
             />
           </label>
+        )}
+        {!readOnly && delegated && (
+          <div className="mt-0.5 flex shrink-0 flex-col gap-1 pr-1" title={`${progress.doneCount}/${progress.total}`}>
+            <label className="flex items-center gap-1 text-[11px] text-white/80">
+              <input
+                type="checkbox"
+                checked={!!item.ownerCompleted}
+                disabled={currentUserId !== ownerId}
+                onChange={() => onToggleDone(item.id)}
+                className="h-4 w-4 accent-[var(--accent)]"
+                aria-label={`Fatto per ${ownerName}`}
+              />
+              <span>Fatto per {displayNameForDualCheck(ownerName, assigneeName)}</span>
+            </label>
+            <label className="flex items-center gap-1 text-[11px] text-white/80">
+              <input
+                type="checkbox"
+                checked={!!item.assigneeCompleted}
+                disabled={currentUserId !== item.assignedToUserId}
+                onChange={() => onToggleDone(item.id)}
+                className="h-4 w-4 accent-[var(--accent)]"
+                aria-label={`Fatto per ${assigneeName}`}
+              />
+              <span>Fatto per {displayNameForDualCheck(assigneeName, ownerName)}</span>
+            </label>
+          </div>
         )}
         <button
           type="button"

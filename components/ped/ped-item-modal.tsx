@@ -8,6 +8,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { PED_ITEM_TYPE_LABELS } from '@/lib/ped-utils'
 import { PED_ITEM_KINDS, PED_ITEM_TYPES, PED_PLATFORMS } from '@/lib/validations'
 import { PED_LABELS, PED_LABEL_CONFIG, getEffectiveLabel, DEFAULT_LABEL, DONE_LABEL, type PedLabel } from '@/lib/pedLabels'
+import {
+  displayNameForDualCheck,
+  isDelegatedContent,
+  isPersonallyCompleted,
+} from '@/lib/ped-dual-completion'
 import { createPedItem, updatePedItem, deletePedItem, togglePedItemDone, duplicatePedItem } from '@/app/actions/ped'
 import { getClientShootingsForPed } from '@/app/actions/client-shootings'
 import type { PedShootingOption } from '@/lib/types/client-shootings'
@@ -30,10 +35,14 @@ type PedItem = {
   priority?: string
   label?: string | null
   status: string
+  ownerCompleted?: boolean
+  assigneeCompleted?: boolean
   workId?: string | null
   isExtra?: boolean
   assignedToUserId?: string | null
   assignedTo?: { id: string; name: string } | null
+  ownerId?: string
+  owner?: { id: string; name: string } | null
   platforms?: string[]
   shootingReelId?: string | null
   shootingReel?: {
@@ -601,25 +610,97 @@ export function PedItemModal({
                 <span className="text-sm text-white/70">Mostra in colonna Extra (settimana)</span>
               </label>
             </div>
-            {editItem && (
-              <div>
-                <label className="block text-sm text-white/70 mb-1">Completato</label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={status === 'DONE'}
-                    onChange={(e) => {
-                      const checked = e.target.checked
-                      setStatus(checked ? 'DONE' : 'TODO')
-                      setLabel(checked ? DONE_LABEL : DEFAULT_LABEL)
-                    }}
-                    className="rounded"
-                  />
-                  <span className="text-sm text-white/70">Task completata (Fatto)</span>
-                </label>
-                <Button variant="ghost" size="sm" onClick={handleToggleDone} className="mt-2">Toggle completato</Button>
-              </div>
-            )}
+            {editItem && (() => {
+              const ownerId = editItem.ownerId ?? editItem.owner?.id ?? currentUserId
+              const delegated = isDelegatedContent({
+                kind: kind,
+                ownerId,
+                assignedToUserId: assignedToUserId || null,
+              })
+              const ownerName =
+                users.find((u) => u.id === ownerId)?.name ?? editItem.owner?.name ?? 'Owner'
+              const assignee =
+                users.find((u) => u.id === assignedToUserId) ?? editItem.assignedTo
+              const assigneeName = assignee?.name ?? 'Delegato'
+              const myDone = isPersonallyCompleted(
+                {
+                  kind: editItem.kind,
+                  ownerId,
+                  assignedToUserId: editItem.assignedToUserId,
+                  status: editItem.status,
+                  label: editItem.label,
+                  ownerCompleted: editItem.ownerCompleted,
+                  assigneeCompleted: editItem.assigneeCompleted,
+                },
+                currentUserId
+              )
+              if (delegated) {
+                return (
+                  <div>
+                    <label className="block text-sm text-white/70 mb-1">Completamento</label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-sm text-white/70">
+                        <input
+                          type="checkbox"
+                          checked={!!editItem.ownerCompleted}
+                          disabled={currentUserId !== ownerId}
+                          onChange={() => {
+                            if (currentUserId === ownerId) void handleToggleDone()
+                          }}
+                          className="rounded"
+                          aria-label={`Fatto per ${ownerName}`}
+                        />
+                        <span>
+                          Fatto per {displayNameForDualCheck(ownerName, assigneeName)}
+                          {currentUserId !== ownerId ? ' (sola lettura)' : ''}
+                        </span>
+                      </label>
+                      <label className="flex items-center gap-2 text-sm text-white/70">
+                        <input
+                          type="checkbox"
+                          checked={!!editItem.assigneeCompleted}
+                          disabled={currentUserId !== assignedToUserId}
+                          onChange={() => {
+                            if (currentUserId === assignedToUserId) void handleToggleDone()
+                          }}
+                          className="rounded"
+                          aria-label={`Fatto per ${assigneeName}`}
+                        />
+                        <span>
+                          Fatto per {displayNameForDualCheck(assigneeName, ownerName)}
+                          {currentUserId !== assignedToUserId ? ' (sola lettura)' : ''}
+                        </span>
+                      </label>
+                    </div>
+                    <p className="mt-1 text-xs text-white/45">
+                      Globale: {status === 'DONE' ? 'FATTO' : 'da completare'} · la tua parte:{' '}
+                      {myDone ? 'fatta' : 'da fare'}
+                    </p>
+                  </div>
+                )
+              }
+              return (
+                <div>
+                  <label className="block text-sm text-white/70 mb-1">Completato</label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={status === 'DONE'}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setStatus(checked ? 'DONE' : 'TODO')
+                        setLabel(checked ? DONE_LABEL : DEFAULT_LABEL)
+                      }}
+                      className="rounded"
+                    />
+                    <span className="text-sm text-white/70">Task completata (Fatto)</span>
+                  </label>
+                  <Button variant="ghost" size="sm" onClick={handleToggleDone} className="mt-2">
+                    Toggle completato
+                  </Button>
+                </div>
+              )
+            })()}
             <div>
               <label className="block text-sm text-white/70 mb-1">Collega a lavoro (opzionale)</label>
               <select value={workId} onChange={(e) => setWorkId(e.target.value)} className="w-full px-3 py-2 bg-dark border border-accent/20 rounded text-white">

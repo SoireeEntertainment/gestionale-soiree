@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  applyPersonalCompletionChange,
+  completionAfterAssigneeChange,
+  deriveAggregateStatusLabel,
+  displayNameForDualCheck,
+  getDualCompletionProgress,
+  initialCompletionOnCreate,
+  isDelegatedContent,
+  isGloballyCompleted,
+  isPersonallyCompleted,
+} from './ped-dual-completion'
+
+const owner = 'owner-1'
+const assignee = 'assignee-1'
+const stranger = 'stranger-1'
+
+function delegatedBase(overrides: Record<string, unknown> = {}) {
+  return {
+    kind: 'CONTENT',
+    ownerId: owner,
+    assignedToUserId: assignee,
+    status: 'TODO',
+    label: 'DA_FARE',
+    ownerCompleted: false,
+    assigneeCompleted: false,
+    ...overrides,
+  }
+}
+
+describe('isDelegatedContent', () => {
+  it('solo CONTENT con assignee diverso da owner', () => {
+    assert.equal(
+      isDelegatedContent({ kind: 'CONTENT', ownerId: owner, assignedToUserId: assignee }),
+      true
+    )
+    assert.equal(
+      isDelegatedContent({ kind: 'CONTENT', ownerId: owner, assignedToUserId: owner }),
+      false
+    )
+    assert.equal(
+      isDelegatedContent({ kind: 'CONTENT', ownerId: owner, assignedToUserId: null }),
+      false
+    )
+    assert.equal(
+      isDelegatedContent({ kind: 'WORK_TASK', ownerId: owner, assignedToUserId: assignee }),
+      false
+    )
+  })
+})
+
+describe('completamento personale e globale', () => {
+  it('delegato completa per primo → globale ancora TODO', () => {
+    const after = applyPersonalCompletionChange(delegatedBase(), assignee, true)
+    assert.equal(after.assigneeCompleted, true)
+    assert.equal(after.ownerCompleted, false)
+    assert.equal(after.status, 'TODO')
+    assert.notEqual(after.label, 'FATTO')
+    assert.equal(
+      isPersonallyCompleted({ ...delegatedBase(), ...after }, assignee),
+      true
+    )
+    assert.equal(isPersonallyCompleted({ ...delegatedBase(), ...after }, owner), false)
+    assert.equal(isGloballyCompleted({ ...delegatedBase(), ...after }), false)
+  })
+
+  it('owner completa per primo → globale ancora TODO', () => {
+    const after = applyPersonalCompletionChange(delegatedBase(), owner, true)
+    assert.equal(after.ownerCompleted, true)
+    assert.equal(after.assigneeCompleted, false)
+    assert.equal(after.status, 'TODO')
+  })
+
+  it('entrambi completano → DONE/FATTO', () => {
+    const mid = applyPersonalCompletionChange(delegatedBase(), assignee, true)
+    const both = applyPersonalCompletionChange(
+      { ...delegatedBase(), ...mid },
+      owner,
+      true
+    )
+    assert.equal(both.status, 'DONE')
+    assert.equal(both.label, 'FATTO')
+    assert.equal(isGloballyCompleted({ ...delegatedBase(), ...both }), true)
+  })
+
+  it('riapertura di una sola parte torna a TODO', () => {
+    const both = {
+      ...delegatedBase(),
+      ownerCompleted: true,
+      assigneeCompleted: true,
+      status: 'DONE',
+      label: 'FATTO',
+    }
+    const reopened = applyPersonalCompletionChange(both, assignee, false)
+    assert.equal(reopened.assigneeCompleted, false)
+    assert.equal(reopened.ownerCompleted, true)
+    assert.equal(reopened.status, 'TODO')
+    assert.notEqual(reopened.label, 'FATTO')
+  })
+
+  it('estraneo non può modificare', () => {
+    assert.throws(() => applyPersonalCompletionChange(delegatedBase(), stranger, true))
+  })
+
+  it('contenuto non delegato: singolo check', () => {
+    const item = {
+      kind: 'CONTENT',
+      ownerId: owner,
+      assignedToUserId: owner,
+      status: 'TODO',
+      label: 'DA_FARE',
+      ownerCompleted: false,
+      assigneeCompleted: false,
+    }
+    const after = applyPersonalCompletionChange(item, owner, true)
+    assert.equal(after.status, 'DONE')
+    assert.equal(after.label, 'FATTO')
+    assert.equal(after.ownerCompleted, true)
+    assert.equal(after.assigneeCompleted, false)
+    assert.equal(getDualCompletionProgress(item).total, 1)
+  })
+})
+
+describe('cambio / rimozione / nuova delega', () => {
+  it('cambio delegato resetta solo assigneeCompleted', () => {
+    const item = {
+      ...delegatedBase(),
+      ownerCompleted: true,
+      assigneeCompleted: true,
+      status: 'DONE',
+      label: 'FATTO',
+    }
+    const next = completionAfterAssigneeChange(item, 'assignee-2')
+    assert.equal(next.ownerCompleted, true)
+    assert.equal(next.assigneeCompleted, false)
+    assert.equal(next.status, 'TODO')
+    assert.equal(next.assignedToUserId, 'assignee-2')
+  })
+
+  it('rimozione delega: singolo check owner', () => {
+    const item = {
+      ...delegatedBase(),
+      ownerCompleted: true,
+      assigneeCompleted: false,
+      status: 'TODO',
+      label: 'DA_FARE',
+    }
+    const next = completionAfterAssigneeChange(item, null)
+    assert.equal(next.assigneeCompleted, false)
+    assert.equal(next.status, 'DONE')
+    assert.equal(next.label, 'FATTO')
+  })
+
+  it('nuova delega su non-delegato DONE: owner resta fatto, assignee da fare', () => {
+    const item = {
+      kind: 'CONTENT',
+      ownerId: owner,
+      assignedToUserId: owner,
+      status: 'DONE',
+      label: 'FATTO',
+      ownerCompleted: true,
+      assigneeCompleted: false,
+    }
+    const next = completionAfterAssigneeChange(item, assignee)
+    assert.equal(next.ownerCompleted, true)
+    assert.equal(next.assigneeCompleted, false)
+    assert.equal(next.status, 'TODO')
+  })
+})
+
+describe('duplicazione / create', () => {
+  it('duplicato nasce senza check', () => {
+    const init = initialCompletionOnCreate({
+      kind: 'CONTENT',
+      ownerId: owner,
+      assignedToUserId: owner,
+      label: 'DA_FARE',
+      status: 'TODO',
+    })
+    assert.equal(init.ownerCompleted, false)
+    assert.equal(init.assigneeCompleted, false)
+    assert.equal(init.status, 'TODO')
+  })
+})
+
+describe('display names', () => {
+  it('usa nome completo in caso di omonimia sul primo token', () => {
+    assert.equal(displayNameForDualCheck('Davide Piccolo', 'Davide Rossi'), 'Davide Piccolo')
+    assert.equal(displayNameForDualCheck('Daniele Mirante', 'Davide Piccolo'), 'Daniele')
+  })
+})
+
+describe('deriveAggregateStatusLabel', () => {
+  it('non eleva a FATTO con un solo check', () => {
+    const agg = deriveAggregateStatusLabel({
+      ...delegatedBase(),
+      ownerCompleted: true,
+      assigneeCompleted: false,
+      status: 'TODO',
+      label: 'PRONTO_NON_PUBBLICATO',
+    })
+    assert.equal(agg.status, 'TODO')
+    assert.equal(agg.label, 'PRONTO_NON_PUBBLICATO')
+  })
+})

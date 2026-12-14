@@ -32,7 +32,7 @@ export const WORKS_BOARD_TEAM = [
     key: 'alessandro',
     label: 'Alessandro',
     emails: ['alessandro@soiree.it'] as const,
-    nameHints: ['Alessandro'] as const,
+    nameHints: ['Alessandro Piccolo', 'Alessandro'] as const,
   },
 ] as const
 

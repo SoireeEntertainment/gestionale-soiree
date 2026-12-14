@@ -223,22 +223,30 @@ export function ClientDetail({ client, allCategories, users, canWrite = true, sh
                 <div className="text-white">{(client as { industryCategory: string }).industryCategory}</div>
               </div>
             )}
-            {((client as { assignees?: { userId: string; role: string; user: User }[] }).assignees ?? []).length > 0 && (
+            {(client.assignedTo ||
+              ((client as { assignees?: { userId: string; role: string; user: User }[] }).assignees ?? [])
+                .length > 0) && (
               <div className="md:col-span-2">
                 <div className="text-sm text-white/50 mb-1">Assegnatari</div>
                 <div className="text-white flex flex-wrap gap-2">
-                  {((client as { assignees?: { userId: string; role: string; user: User }[] }).assignees ?? []).map((a) => (
-                    <span key={a.userId} className={a.role === 'OWNER' ? 'px-2 py-0.5 rounded bg-accent/20 text-accent font-medium' : 'text-white/90'}>
-                      {a.user.name}{a.role === 'OWNER' ? ' (owner)' : ''}
+                  {client.assignedTo && (
+                    <span className="px-2 py-0.5 rounded bg-accent/20 text-accent font-medium">
+                      {client.assignedTo.name} (owner)
                     </span>
-                  ))}
+                  )}
+                  {((client as { assignees?: { userId: string; role: string; user: User }[] }).assignees ?? [])
+                    .filter(
+                      (a) =>
+                        a.role !== 'OWNER' &&
+                        a.userId !== client.assignedToUserId &&
+                        a.userId !== client.assignedTo?.id
+                    )
+                    .map((a) => (
+                      <span key={a.userId} className="text-white/90">
+                        {a.user.name}
+                      </span>
+                    ))}
                 </div>
-              </div>
-            )}
-            {((client as { assignees?: unknown[] }).assignees ?? []).length === 0 && client.assignedTo && (
-              <div>
-                <div className="text-sm text-white/50 mb-1">Assegnato a</div>
-                <div className="text-white">{client.assignedTo.name}</div>
               </div>
             )}
             {client.notes && (

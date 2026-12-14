@@ -3,6 +3,12 @@
 import { memo, type MutableRefObject, type MouseEvent, type DragEvent } from 'react'
 import { PED_ITEM_TYPE_LABELS, PED_DELEGATED_STYLE } from '@/lib/ped-utils'
 import { getItemLabelChipStyle } from '@/lib/pedLabels'
+import {
+  displayNameForDualCheck,
+  getDualCompletionProgress,
+  isDelegatedContent,
+  isPersonallyCompleted,
+} from '@/lib/ped-dual-completion'
 import type { PedItem } from './ped-types'
 
 export const DRAG_TYPE = 'application/x-ped-item'
@@ -12,6 +18,8 @@ export type PedTaskCardProps = {
   isSelected: boolean
   isDelegated: boolean
   readOnly: boolean
+  /** Utente autenticato (per abilitare solo il proprio check). */
+  currentUserId: string
   index: number
   dateKey: string
   isExtra: boolean
@@ -29,6 +37,7 @@ function PedTaskCardInner({
   isSelected,
   isDelegated,
   readOnly,
+  currentUserId,
   index,
   dateKey,
   isExtra,
@@ -42,6 +51,43 @@ function PedTaskCardInner({
 }: PedTaskCardProps) {
   const itemStyle = isDelegated ? PED_DELEGATED_STYLE : getItemLabelChipStyle(item)
   const itemDate = item.date.slice(0, 10)
+  const ownerId = item.ownerId ?? item.owner?.id ?? ''
+  const delegated =
+    !!ownerId &&
+    isDelegatedContent({
+      kind: item.kind,
+      ownerId,
+      assignedToUserId: item.assignedToUserId,
+    })
+  const myDone = currentUserId ? isPersonallyCompleted(
+    {
+      kind: item.kind,
+      ownerId,
+      assignedToUserId: item.assignedToUserId,
+      status: item.status,
+      label: item.label,
+      ownerCompleted: item.ownerCompleted,
+      assigneeCompleted: item.assigneeCompleted,
+    },
+    currentUserId
+  ) : item.status === 'DONE'
+  const progress = getDualCompletionProgress({
+    kind: item.kind,
+    ownerId,
+    assignedToUserId: item.assignedToUserId,
+    status: item.status,
+    label: item.label,
+    ownerCompleted: item.ownerCompleted,
+    assigneeCompleted: item.assigneeCompleted,
+  })
+
+  const ownerName = item.owner?.name ?? 'Owner'
+  const assigneeName = item.assignedTo?.name ?? 'Delegato'
+  const ownerLabel = displayNameForDualCheck(ownerName, assigneeName)
+  const assigneeLabel = displayNameForDualCheck(assigneeName, ownerName)
+  const canToggleMine =
+    !readOnly &&
+    (currentUserId === ownerId || currentUserId === item.assignedToUserId)
 
   return (
     <li
@@ -91,21 +137,72 @@ function PedTaskCardInner({
       className={`text-xs flex items-center gap-2 rounded px-2 py-1.5 ${readOnly ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'} ${isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-dark' : ''}`}
       style={itemStyle}
     >
-      <input
-        type="checkbox"
-        checked={item.status === 'DONE'}
-        disabled={readOnly}
-        onChange={
-          readOnly
-            ? undefined
-            : (ev) => {
-                ev.stopPropagation()
-                onToggleDone(item.id)
+      {delegated ? (
+        <div
+          className="flex shrink-0 flex-col gap-0.5"
+          onClick={(e) => e.stopPropagation()}
+          title={`${progress.doneCount}/${progress.total}`}
+        >
+          <label className="flex items-center gap-1 text-[10px] leading-none">
+            <input
+              type="checkbox"
+              checked={!!item.ownerCompleted}
+              disabled={readOnly || currentUserId !== ownerId}
+              onChange={
+                readOnly || currentUserId !== ownerId
+                  ? undefined
+                  : (ev) => {
+                      ev.stopPropagation()
+                      onToggleDone(item.id)
+                    }
               }
-        }
-        className="shrink-0 border-white/50"
-        aria-label={item.status === 'DONE' ? 'Fatto' : 'Da fare'}
-      />
+              className="shrink-0 border-white/50 scale-90"
+              aria-label={`Fatto per ${ownerName}`}
+              title={currentUserId !== ownerId ? 'Solo lettura: conferma di un altro utente' : undefined}
+            />
+            <span className="opacity-90 whitespace-nowrap">Fatto per {ownerLabel}</span>
+          </label>
+          <label className="flex items-center gap-1 text-[10px] leading-none">
+            <input
+              type="checkbox"
+              checked={!!item.assigneeCompleted}
+              disabled={readOnly || currentUserId !== item.assignedToUserId}
+              onChange={
+                readOnly || currentUserId !== item.assignedToUserId
+                  ? undefined
+                  : (ev) => {
+                      ev.stopPropagation()
+                      onToggleDone(item.id)
+                    }
+              }
+              className="shrink-0 border-white/50 scale-90"
+              aria-label={`Fatto per ${assigneeName}`}
+              title={
+                currentUserId !== item.assignedToUserId
+                  ? 'Solo lettura: conferma di un altro utente'
+                  : undefined
+              }
+            />
+            <span className="opacity-90 whitespace-nowrap">Fatto per {assigneeLabel}</span>
+          </label>
+        </div>
+      ) : (
+        <input
+          type="checkbox"
+          checked={myDone}
+          disabled={!canToggleMine}
+          onChange={
+            !canToggleMine
+              ? undefined
+              : (ev) => {
+                  ev.stopPropagation()
+                  onToggleDone(item.id)
+                }
+          }
+          className="shrink-0 border-white/50"
+          aria-label={myDone ? 'Fatto' : 'Da fare'}
+        />
+      )}
       {isDelegated && (
         <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide opacity-90">Delegato</span>
       )}
@@ -152,16 +249,20 @@ function pedTaskCardPropsAreEqual(prev: PedTaskCardProps, next: PedTaskCardProps
     prev.item.id === next.item.id &&
     prev.item.status === next.item.status &&
     prev.item.label === next.item.label &&
+    prev.item.ownerCompleted === next.item.ownerCompleted &&
+    prev.item.assigneeCompleted === next.item.assigneeCompleted &&
     prev.item.title === next.item.title &&
     prev.item.date === next.item.date &&
     prev.item.client.name === next.item.client.name &&
     prev.item.owner?.name === next.item.owner?.name &&
+    prev.item.assignedTo?.name === next.item.assignedTo?.name &&
     prev.item.type === next.item.type &&
     prev.item.assignedToUserId === next.item.assignedToUserId &&
     prev.item.shootingReelId === next.item.shootingReelId &&
     prev.isSelected === next.isSelected &&
     prev.isDelegated === next.isDelegated &&
     prev.readOnly === next.readOnly &&
+    prev.currentUserId === next.currentUserId &&
     prev.index === next.index &&
     prev.dateKey === next.dateKey &&
     prev.isExtra === next.isExtra

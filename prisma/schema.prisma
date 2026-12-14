@@ -571,6 +571,12 @@ model PedItem {
   priority         String   // NOT_URGENT | MEDIUM | URGENT (legacy, preferire label)
   label            String?  // IN_APPROVAZIONE | DA_FARE | PRONTO_NON_PUBBLICATO | FATTO
   status           String   @default("TODO") // TODO | DONE (coerente con label FATTO)
+  /// Completamento personale owner (contenuti CONTENT delegati).
+  ownerCompleted   Boolean  @default(false)
+  /// Completamento personale delegato (contenuti CONTENT con assignedTo ≠ owner).
+  assigneeCompleted Boolean @default(false)
+  ownerCompletedAt    DateTime?
+  assigneeCompletedAt DateTime?
   workId           String?
   isExtra          Boolean  @default(false) // mostra in colonna Extra della settimana
   sortOrder        Int      @default(0)      // ordine dentro il giorno / stessa etichetta

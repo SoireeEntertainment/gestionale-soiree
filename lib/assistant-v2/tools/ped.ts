@@ -28,6 +28,7 @@ import type { ToolExecutionContext } from '@/lib/assistant-v2/tools/types'
 import type { ToolErrorResult } from '@/lib/assistant-v2/types'
 import { prisma } from '@/lib/prisma'
 import { getEffectiveLabel, PED_LABEL_CONFIG } from '@/lib/pedLabels'
+import { isDelegatedContent, isPersonallyCompleted } from '@/lib/ped-dual-completion'
 import { addDaysToDateString, getISOWeekStartKey, toDateString } from '@/lib/ped-utils'
 import { PED_ITEM_TYPES, PED_LABELS, PED_PLATFORMS } from '@/lib/validations'
 
@@ -84,12 +85,39 @@ const listPedWeek = defineTool({
     let items = month.pedItems
       .map((i) => ({ i, day: toDateString(new Date(i.date)) }))
       .filter(({ i, day }) => day >= weekStart && day <= weekEnd && (!clientId || i.clientId === clientId))
-      .filter(({ i }) => !input.onlyOpen || i.status !== 'DONE')
+      .filter(
+        ({ i }) =>
+          !input.onlyOpen ||
+          !isPersonallyCompleted(
+            {
+              kind: i.kind,
+              ownerId: i.ownerId ?? user.id,
+              assignedToUserId: i.assignedToUserId,
+              status: i.status,
+              label: i.label,
+              ownerCompleted: i.ownerCompleted,
+              assigneeCompleted: i.assigneeCompleted,
+            },
+            user.id
+          )
+      )
 
     items = items.sort((a, b) => a.day.localeCompare(b.day))
 
     const pedItems = items.slice(0, MAX_ITEMS).map(({ i, day }) => {
       const label = getEffectiveLabel(i)
+      const personalDone = isPersonallyCompleted(
+        {
+          kind: i.kind,
+          ownerId: i.ownerId ?? user.id,
+          assignedToUserId: i.assignedToUserId,
+          status: i.status,
+          label: i.label,
+          ownerCompleted: i.ownerCompleted,
+          assigneeCompleted: i.assigneeCompleted,
+        },
+        user.id
+      )
       return {
         id: i.id,
         date: day,
@@ -99,7 +127,11 @@ const listPedWeek = defineTool({
         clientName: i.client.name,
         label,
         labelText: labelText(label),
-        done: i.status === 'DONE',
+        done: personalDone,
+        doneByMe: personalDone,
+        globallyDone: i.status === 'DONE',
+        ownerCompleted: i.ownerCompleted ?? false,
+        assigneeCompleted: i.assigneeCompleted ?? false,
         isExtra: i.isExtra,
         assignedTo: i.assignedTo?.name ?? null,
         platforms: i.platforms,
@@ -117,7 +149,7 @@ const listPedWeek = defineTool({
         status: w.status,
       }))
 
-    const done = items.filter(({ i }) => i.status === 'DONE').length
+    const done = pedItems.filter((i) => i.done).length
     return {
       ok: true,
       summary:
@@ -148,8 +180,14 @@ type PedItemRef = {
   title: string
   date: string
   type: string
+  kind: string
   status: string
+  label: string | null
   isExtra: boolean
+  ownerId: string
+  assignedToUserId: string | null
+  ownerCompleted: boolean
+  assigneeCompleted: boolean
   clientName: string
 }
 
@@ -189,8 +227,14 @@ async function resolvePedItem(
       title: true,
       date: true,
       type: true,
+      kind: true,
       status: true,
+      label: true,
       isExtra: true,
+      ownerId: true,
+      assignedToUserId: true,
+      ownerCompleted: true,
+      assigneeCompleted: true,
       client: { select: { name: true } },
     },
     orderBy: { date: 'desc' },
@@ -204,8 +248,14 @@ async function resolvePedItem(
     title: r.title,
     date: toDateString(new Date(r.date)),
     type: r.type,
+    kind: r.kind,
     status: r.status,
+    label: r.label,
     isExtra: r.isExtra,
+    ownerId: r.ownerId,
+    assignedToUserId: r.assignedToUserId,
+    ownerCompleted: r.ownerCompleted,
+    assigneeCompleted: r.assigneeCompleted,
     clientName: r.client.name,
   }))
   if (refs.length === 1) return { ok: true, item: refs[0] }
@@ -329,21 +379,43 @@ const togglePedDone = defineTool({
     if (found.ok === false) return found
     const { item } = found
 
-    const isDone = item.status === 'DONE'
-    if (input.done !== undefined && input.done === isDone) {
-      return { ok: false, error: `«${item.title}» è già ${isDone ? 'fatto' : 'da fare'}.` }
+    const personalDone = isPersonallyCompleted(
+      {
+        kind: item.kind,
+        ownerId: item.ownerId,
+        assignedToUserId: item.assignedToUserId,
+        status: item.status,
+        label: item.label,
+        ownerCompleted: item.ownerCompleted,
+        assigneeCompleted: item.assigneeCompleted,
+      },
+      ctx.auth.user.id
+    )
+    if (input.done !== undefined && input.done === personalDone) {
+      return { ok: false, error: `«${item.title}» è già ${personalDone ? 'fatto da te' : 'da fare per te'}.` }
     }
-    const next = !isDone
+    const next = !personalDone
+    const delegated = isDelegatedContent({
+      kind: item.kind,
+      ownerId: item.ownerId,
+      assignedToUserId: item.assignedToUserId,
+    })
 
     const payload = { itemId: item.id }
     return queueWrite(ctx, 'toggle_ped_done', payload, {
-      title: next ? 'Segna contenuto PED come fatto' : 'Riapri contenuto PED',
+      title: next ? 'Segna la tua parte PED come fatta' : 'Riapri la tua parte PED',
       summary: item.title,
       fields: [
         { label: 'Contenuto', value: item.title },
         { label: 'Cliente', value: item.clientName },
         { label: 'Data', value: formatDateItFromYmd(item.date) },
-        { label: 'Stato', value: `${isDone ? 'Fatto' : 'Da fare'} → ${next ? 'Fatto' : 'Da fare'}` },
+        {
+          label: 'La tua parte',
+          value: `${personalDone ? 'Fatto' : 'Da fare'} → ${next ? 'Fatto' : 'Da fare'}`,
+        },
+        ...(delegated
+          ? [{ label: 'Nota', value: 'Su contenuti delegati aggiorni solo la tua conferma.' }]
+          : []),
       ],
       href: '/ped',
       entityType: 'PedItem',
@@ -353,9 +425,22 @@ const togglePedDone = defineTool({
   commit: async (payload: { itemId: string }) => {
     const res = await togglePedItemDone(payload.itemId)
     if (!res.ok) return { ok: false, error: res.error ?? 'Impossibile aggiornare il contenuto PED.' }
+    const extended = res as {
+      ok: boolean
+      error?: string
+      status?: string
+      ownerCompleted?: boolean
+      assigneeCompleted?: boolean
+    }
+    const globalDone = extended.status === 'DONE'
+    const summary = globalDone
+      ? 'La tua parte è fatta e il contenuto è complessivamente FATTO.'
+      : extended.ownerCompleted !== extended.assigneeCompleted
+        ? 'La tua parte è aggiornata; manca ancora la conferma dell’altra persona (globale ancora da fare).'
+        : 'Stato del contenuto PED aggiornato.'
     return {
       ok: true,
-      summary: 'Stato del contenuto PED aggiornato.',
+      summary,
       entityType: 'PedItem',
       entityId: payload.itemId,
       href: '/ped',

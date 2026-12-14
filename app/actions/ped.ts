@@ -7,6 +7,14 @@ import { getCurrentUser } from '@/lib/auth-dev'
 import { prisma } from '@/lib/prisma'
 import { toDateString, getISOWeekStart, getCalendarRangeUTC, planFillMonthDates } from '@/lib/ped-utils'
 import { getEffectiveLabel, PED_LABEL_ORDER, DEFAULT_LABEL, DONE_LABEL, PED_LABELS, type PedLabel } from '@/lib/pedLabels'
+import {
+  applyPersonalCompletionChange,
+  completionAfterAssigneeChange,
+  initialCompletionOnCreate,
+  isDelegatedContent,
+  isGloballyCompleted,
+  isPersonallyCompleted,
+} from '@/lib/ped-dual-completion'
 import { pedClientSettingSchema, pedItemCreateSchema, pedItemUpdateSchema, pedItemSetLabelSchema } from '@/lib/validations'
 import {
   markShootingReelPublishedIfNeeded,
@@ -146,6 +154,10 @@ export async function getPedMonth(year: number, month: number, viewAsUserId?: st
       priority: true,
       label: true,
       status: true,
+      ownerCompleted: true,
+      assigneeCompleted: true,
+      ownerCompletedAt: true,
+      assigneeCompletedAt: true,
       workId: true,
       isExtra: true,
       sortOrder: true,
@@ -155,6 +167,7 @@ export async function getPedMonth(year: number, month: number, viewAsUserId?: st
       updatedAt: true,
       client: { select: { id: true, name: true } },
       work: { select: { id: true, title: true } },
+      owner: { select: { id: true, name: true } },
       assignedTo: { select: { id: true, name: true } },
       shootingReel: {
         select: {
@@ -169,8 +182,16 @@ export async function getPedMonth(year: number, month: number, viewAsUserId?: st
     getAssignedWorkDeadlinesForPed(ownerId, startDate, endDate),
   ])
 
-  // Ordine: date → ordine etichetta (PED_LABEL_ORDER) → sortOrder → createdAt
-  const labelOrder = (item: (typeof allItemsRaw)[0]) => PED_LABEL_ORDER[getEffectiveLabel(item)] ?? 1
+  // Ordine: date → ordine etichetta personale (PED visualizzato) → sortOrder → createdAt
+  const labelOrder = (item: (typeof allItemsRaw)[0]) => {
+    const personalDone = isPersonallyCompleted(item, ownerId)
+    if (personalDone && isDelegatedContent(item) && !isGloballyCompleted(item)) {
+      // Completamento personale senza globale: ordina come "fatto per me" in fondo al gruppo aperto
+      return PED_LABEL_ORDER[DONE_LABEL]
+    }
+    if (isGloballyCompleted(item)) return PED_LABEL_ORDER[DONE_LABEL]
+    return PED_LABEL_ORDER[getEffectiveLabel(item)] ?? 1
+  }
   const items = [...allItemsRaw].sort((a, b) => {
     const da = new Date(a.date).getTime()
     const db = new Date(b.date).getTime()
@@ -184,6 +205,7 @@ export async function getPedMonth(year: number, month: number, viewAsUserId?: st
     return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   })
 
+  // Statistiche personali del PED visualizzato (ownerId = soggetto PED)
   const dailyStats: Record<string, { total: number; done: number; remainingPct: number; remainingCount: number }> = {}
   const weekMap = new Map<string, { total: number; done: number }>()
   let monthlyTotal = 0
@@ -193,16 +215,16 @@ export async function getPedMonth(year: number, month: number, viewAsUserId?: st
     const dayKey = toDateString(new Date(item.date))
     if (!dailyStats[dayKey]) dailyStats[dayKey] = { total: 0, done: 0, remainingPct: 0, remainingCount: 0 }
     dailyStats[dayKey].total++
-    if (item.status === 'DONE') dailyStats[dayKey].done++
+    if (isPersonallyCompleted(item, ownerId)) dailyStats[dayKey].done++
     monthlyTotal++
-    if (item.status === 'DONE') monthlyDone++
+    if (isPersonallyCompleted(item, ownerId)) monthlyDone++
 
     const weekStart = getISOWeekStart(new Date(item.date))
     const weekKey = toDateString(weekStart)
     if (!weekMap.has(weekKey)) weekMap.set(weekKey, { total: 0, done: 0 })
     const w = weekMap.get(weekKey)!
     w.total++
-    if (item.status === 'DONE') w.done++
+    if (isPersonallyCompleted(item, ownerId)) w.done++
   }
 
   for (const key of Object.keys(dailyStats)) {
@@ -262,7 +284,16 @@ export async function getPedDailyStatsForUser(userId: string, dateKey: string): 
   }
   const items = await prisma.pedItem.findMany({
     where: itemWhere,
-    select: { status: true, label: true, priority: true },
+    select: {
+      status: true,
+      label: true,
+      priority: true,
+      kind: true,
+      ownerId: true,
+      assignedToUserId: true,
+      ownerCompleted: true,
+      assigneeCompleted: true,
+    },
   })
 
   const byLabel: Record<PedLabel, number> = {
@@ -273,9 +304,14 @@ export async function getPedDailyStatsForUser(userId: string, dateKey: string): 
   }
   let done = 0
   for (const item of items) {
-    const label = getEffectiveLabel(item)
+    const personalDone = isPersonallyCompleted(item, userId)
+    const label = personalDone
+      ? DONE_LABEL
+      : getEffectiveLabel(item) === DONE_LABEL
+        ? DEFAULT_LABEL
+        : getEffectiveLabel(item)
     byLabel[label] = (byLabel[label] ?? 0) + 1
-    if (item.status === 'DONE') done++
+    if (personalDone) done++
   }
   const total = items.length
   const remaining = total - done
@@ -467,16 +503,26 @@ export async function getPedClientMetrics(
         clientId,
         date: { gte: monthStart, lte: monthEnd },
       },
-      select: { status: true, type: true },
+      select: {
+        status: true,
+        type: true,
+        kind: true,
+        ownerId: true,
+        assignedToUserId: true,
+        label: true,
+        ownerCompleted: true,
+        assigneeCompleted: true,
+      },
     }),
   ])
 
   const expectedMonthlyCount = setting ? Math.round(setting.contentsPerWeek * 4) : 0
-  const doneCount = items.filter((i) => i.status === 'DONE').length
+  // Metriche per persona sul PED: completamento personale del soggetto
+  const doneCount = items.filter((i) => isPersonallyCompleted(i, ownerId)).length
   const remainingCount = Math.max(0, expectedMonthlyCount - doneCount)
   const doneByContentType: Record<string, number> = {}
   for (const item of items) {
-    if (item.status !== 'DONE') continue
+    if (!isPersonallyCompleted(item, ownerId)) continue
     const t = item.type || 'OTHER'
     doneByContentType[t] = (doneByContentType[t] ?? 0) + 1
   }
@@ -572,20 +618,21 @@ export async function getPedMonthForClient(clientId: string, year: number, month
   let monthlyTotal = 0
   let monthlyDone = 0
 
+  // Metriche cliente: completamento globale, ogni PedItem una sola volta
   for (const item of items) {
     const dayKey = toDateString(new Date(item.date))
     if (!dailyStats[dayKey]) dailyStats[dayKey] = { total: 0, done: 0, remainingPct: 0, remainingCount: 0 }
     dailyStats[dayKey].total++
-    if (item.status === 'DONE') dailyStats[dayKey].done++
+    if (isGloballyCompleted(item)) dailyStats[dayKey].done++
     monthlyTotal++
-    if (item.status === 'DONE') monthlyDone++
+    if (isGloballyCompleted(item)) monthlyDone++
 
     const weekStart = getISOWeekStart(new Date(item.date))
     const weekKey = toDateString(weekStart)
     if (!weekMap.has(weekKey)) weekMap.set(weekKey, { total: 0, done: 0 })
     const w = weekMap.get(weekKey)!
     w.total++
-    if (item.status === 'DONE') w.done++
+    if (isGloballyCompleted(item)) w.done++
   }
 
   for (const key of Object.keys(dailyStats)) {
@@ -851,6 +898,14 @@ export async function createPedItem(payload: unknown) {
     shootingReelId: validated.shootingReelId,
   })
 
+  const completion = initialCompletionOnCreate({
+    kind: validated.kind,
+    ownerId,
+    assignedToUserId: assignedTo,
+    label,
+    status,
+  })
+
   await prisma.pedItem.create({
     data: {
       id,
@@ -863,8 +918,12 @@ export async function createPedItem(payload: unknown) {
       title: validated.title,
       description: desc,
       priority: validated.priority ?? 'MEDIUM',
-      label,
-      status,
+      label: completion.label,
+      status: completion.status,
+      ownerCompleted: completion.ownerCompleted,
+      assigneeCompleted: completion.assigneeCompleted,
+      ownerCompletedAt: completion.ownerCompletedAt,
+      assigneeCompletedAt: completion.assigneeCompletedAt,
       workId,
       isExtra: !!isExtra,
       sortOrder,
@@ -873,7 +932,7 @@ export async function createPedItem(payload: unknown) {
     },
   })
 
-  if (shootingReelId && status === 'DONE') {
+  if (shootingReelId && completion.status === 'DONE') {
     await markShootingReelPublishedIfNeeded(shootingReelId)
   }
 
@@ -902,9 +961,14 @@ export async function updatePedItem(id: string, payload: unknown) {
       isExtra: true,
       clientId: true,
       type: true,
+      kind: true,
       shootingReelId: true,
       status: true,
       label: true,
+      ownerCompleted: true,
+      assigneeCompleted: true,
+      ownerCompletedAt: true,
+      assigneeCompletedAt: true,
     },
   })
   const canEdit = existing && (existing.ownerId === ownerId || existing.assignedToUserId === ownerId)
@@ -926,11 +990,6 @@ export async function updatePedItem(id: string, payload: unknown) {
   if (validated.title !== undefined) data.title = validated.title
   if (validated.description !== undefined) data.description = validated.description
   if (validated.priority !== undefined) data.priority = validated.priority
-  if (validated.label !== undefined) {
-    data.label = validated.label
-    data.status = validated.label === DONE_LABEL ? 'DONE' : 'TODO'
-  }
-  if (validated.status !== undefined) data.status = validated.status
   if (validated.platforms !== undefined) data.platforms = validated.platforms
   if (validated.workId !== undefined) {
     if (validated.workId) {
@@ -939,7 +998,104 @@ export async function updatePedItem(id: string, payload: unknown) {
     }
     data.workId = validated.workId
   }
-  if (validated.assignedToUserId !== undefined) data.assignedToUserId = validated.assignedToUserId
+
+  // Label/status: per contenuti delegati non permettere di forzare DONE/FATTO globale
+  const nextKind = validated.kind ?? existing.kind
+  const nextAssigneeForCheck =
+    validated.assignedToUserId !== undefined ? validated.assignedToUserId : existing.assignedToUserId
+  const willBeDelegated = isDelegatedContent({
+    kind: nextKind,
+    ownerId: existing.ownerId,
+    assignedToUserId: nextAssigneeForCheck,
+  })
+
+  if (validated.label !== undefined || validated.status !== undefined) {
+    const wantsDone =
+      validated.label === DONE_LABEL || validated.status === 'DONE'
+    const wantsOpen =
+      (validated.label !== undefined && validated.label !== DONE_LABEL) ||
+      validated.status === 'TODO'
+
+    if (willBeDelegated && (wantsDone || wantsOpen)) {
+      // Solo conferma personale; non aggira le regole duali
+      const done = wantsDone && !wantsOpen ? true : wantsOpen ? false : wantsDone
+      // Se solo label intermedia (non FATTO/DA_FARE via status), aggiorna label editoriale
+      if (
+        validated.label !== undefined &&
+        validated.label !== DONE_LABEL &&
+        validated.status === undefined
+      ) {
+        data.label = validated.label
+        // Non forzare status DONE; ricalcolo dopo assignee change sotto
+      } else {
+        const patch = applyPersonalCompletionChange(
+          {
+            kind: nextKind,
+            ownerId: existing.ownerId,
+            assignedToUserId: nextAssigneeForCheck,
+            status: existing.status,
+            label: existing.label,
+            ownerCompleted: existing.ownerCompleted,
+            assigneeCompleted: existing.assigneeCompleted,
+            ownerCompletedAt: existing.ownerCompletedAt,
+            assigneeCompletedAt: existing.assigneeCompletedAt,
+          },
+          ownerId,
+          done
+        )
+        data.ownerCompleted = patch.ownerCompleted
+        data.assigneeCompleted = patch.assigneeCompleted
+        data.ownerCompletedAt = patch.ownerCompletedAt
+        data.assigneeCompletedAt = patch.assigneeCompletedAt
+        data.status = patch.status
+        data.label = patch.label
+      }
+    } else if (!willBeDelegated) {
+      if (validated.label !== undefined) {
+        data.label = validated.label
+        data.status = validated.label === DONE_LABEL ? 'DONE' : 'TODO'
+        data.ownerCompleted = validated.label === DONE_LABEL
+        data.assigneeCompleted = false
+        data.ownerCompletedAt = validated.label === DONE_LABEL ? new Date() : null
+        data.assigneeCompletedAt = null
+      } else if (validated.status !== undefined) {
+        data.status = validated.status
+        data.label = validated.status === 'DONE' ? DONE_LABEL : DEFAULT_LABEL
+        data.ownerCompleted = validated.status === 'DONE'
+        data.assigneeCompleted = false
+        data.ownerCompletedAt = validated.status === 'DONE' ? new Date() : null
+        data.assigneeCompletedAt = null
+      }
+    }
+  }
+
+  if (validated.assignedToUserId !== undefined) {
+    const assigneePatch = completionAfterAssigneeChange(
+      {
+        kind: nextKind,
+        ownerId: existing.ownerId,
+        assignedToUserId: existing.assignedToUserId,
+        status: (data.status as string) ?? existing.status,
+        label: (data.label as string) ?? existing.label,
+        ownerCompleted:
+          typeof data.ownerCompleted === 'boolean' ? data.ownerCompleted : existing.ownerCompleted,
+        assigneeCompleted:
+          typeof data.assigneeCompleted === 'boolean'
+            ? data.assigneeCompleted
+            : existing.assigneeCompleted,
+        ownerCompletedAt: existing.ownerCompletedAt,
+        assigneeCompletedAt: existing.assigneeCompletedAt,
+      },
+      validated.assignedToUserId
+    )
+    data.assignedToUserId = assigneePatch.assignedToUserId
+    data.ownerCompleted = assigneePatch.ownerCompleted
+    data.assigneeCompleted = assigneePatch.assigneeCompleted
+    data.ownerCompletedAt = assigneePatch.ownerCompletedAt
+    data.assigneeCompletedAt = assigneePatch.assigneeCompletedAt
+    data.status = assigneePatch.status
+    data.label = assigneePatch.label
+  }
 
   const nextClientId = validated.clientId ?? existing.clientId
   const nextType = validated.type ?? existing.type
@@ -976,7 +1132,8 @@ export async function updatePedItem(id: string, payload: unknown) {
   const nextReelId =
     data.shootingReelId !== undefined ? (data.shootingReelId as string | null) : existing.shootingReelId
 
-  if (nextReelId && getEffectiveLabel({ label: nextLabel, status: nextStatus }) === DONE_LABEL) {
+  // ShootingReel solo a completamento globale
+  if (nextReelId && nextStatus === 'DONE' && nextLabel === DONE_LABEL) {
     await markShootingReelPublishedIfNeeded(nextReelId)
   } else {
     await syncLinkedShootingReelAfterPedStatusChange({
@@ -990,32 +1147,78 @@ export async function updatePedItem(id: string, payload: unknown) {
   if (nextClientId) revalidatePath(`/clients/${nextClientId}`)
 }
 
-/** Imposta l'etichetta di una task (es. da context menu). Sincronizza status DONE se label = FATTO. */
+/** Imposta l'etichetta di una task (es. da context menu). Per contenuti delegati FATTO = solo propria conferma. */
 export async function setPedItemLabel(id: string, label: string): Promise<{ ok: boolean; error?: string }> {
   try {
-    const ownerId = await getOwnerId()
-    if (!ownerId) return { ok: false, error: 'Non autorizzato' }
+    const actorId = await getOwnerId()
+    if (!actorId) return { ok: false, error: 'Non autorizzato' }
 
     const validated = pedItemSetLabelSchema.parse({ id, label })
 
     const existing = await prisma.pedItem.findUnique({
       where: { id },
-      select: { ownerId: true, assignedToUserId: true },
+      select: {
+        ownerId: true,
+        assignedToUserId: true,
+        kind: true,
+        status: true,
+        label: true,
+        ownerCompleted: true,
+        assigneeCompleted: true,
+        ownerCompletedAt: true,
+        assigneeCompletedAt: true,
+      },
     })
-    const canEdit = existing && (existing.ownerId === ownerId || existing.assignedToUserId === ownerId)
-    if (!canEdit) return { ok: false, error: 'Non autorizzato' }
+    const canEdit = existing && (existing.ownerId === actorId || existing.assignedToUserId === actorId)
+    if (!canEdit || !existing) return { ok: false, error: 'Non autorizzato' }
 
-    const status = validated.label === DONE_LABEL ? 'DONE' : 'TODO'
-    await prisma.pedItem.update({
-      where: { id },
-      data: { label: validated.label, status },
-    })
-
-    await syncLinkedShootingReelAfterPedStatusChange({
-      pedItemId: id,
-      newStatus: status,
-      newLabel: validated.label,
-    })
+    if (isDelegatedContent(existing) && (validated.label === DONE_LABEL || validated.label === DEFAULT_LABEL)) {
+      const done = validated.label === DONE_LABEL
+      const patch = applyPersonalCompletionChange(existing, actorId, done)
+      await prisma.pedItem.update({
+        where: { id },
+        data: {
+          ownerCompleted: patch.ownerCompleted,
+          assigneeCompleted: patch.assigneeCompleted,
+          ownerCompletedAt: patch.ownerCompletedAt,
+          assigneeCompletedAt: patch.assigneeCompletedAt,
+          status: patch.status,
+          label: patch.label,
+        },
+      })
+      await syncLinkedShootingReelAfterPedStatusChange({
+        pedItemId: id,
+        newStatus: patch.status,
+        newLabel: patch.label,
+      })
+    } else if (isDelegatedContent(existing)) {
+      // Etichetta editoriale intermedia: non forza DONE globale
+      await prisma.pedItem.update({
+        where: { id },
+        data: {
+          label: validated.label,
+          status: existing.status === 'DONE' && validated.label === DONE_LABEL ? 'DONE' : 'TODO',
+        },
+      })
+    } else {
+      const status = validated.label === DONE_LABEL ? 'DONE' : 'TODO'
+      await prisma.pedItem.update({
+        where: { id },
+        data: {
+          label: validated.label,
+          status,
+          ownerCompleted: status === 'DONE',
+          assigneeCompleted: false,
+          ownerCompletedAt: status === 'DONE' ? new Date() : null,
+          assigneeCompletedAt: null,
+        },
+      })
+      await syncLinkedShootingReelAfterPedStatusChange({
+        pedItemId: id,
+        newStatus: status,
+        newLabel: validated.label,
+      })
+    }
 
     revalidatePath('/ped')
     return { ok: true }
@@ -1039,20 +1242,10 @@ export async function bulkSetPedItemLabel(ids: string[], label: string): Promise
     const ownerId = await getOwnerId()
     if (!ownerId) return { applied: 0, error: 'Non autorizzato' }
     if (!label || !PED_LABELS.includes(label as (typeof PED_LABELS)[number])) return { applied: 0, error: 'Etichetta non valida' }
-    const status = label === DONE_LABEL ? 'DONE' : 'TODO'
     let applied = 0
     for (const id of ids) {
-      if (!(await canEditPedItem(id, ownerId))) continue
-      await prisma.pedItem.update({
-        where: { id },
-        data: { label, status },
-      })
-      await syncLinkedShootingReelAfterPedStatusChange({
-        pedItemId: id,
-        newStatus: status,
-        newLabel: label,
-      })
-      applied++
+      const res = await setPedItemLabel(id, label)
+      if (res.ok) applied++
     }
     revalidatePath('/ped')
     return { applied }
@@ -1062,26 +1255,15 @@ export async function bulkSetPedItemLabel(ids: string[], label: string): Promise
   }
 }
 
-/** Segna come fatto/non fatto più task. */
+/** Segna come fatto/non fatto più task (solo conferma personale dell'attore autenticato). */
 export async function bulkTogglePedItemDone(ids: string[], done: boolean): Promise<{ applied: number; error?: string }> {
   try {
-    const ownerId = await getOwnerId()
-    if (!ownerId) return { applied: 0, error: 'Non autorizzato' }
-    const status = done ? 'DONE' : 'TODO'
-    const label = done ? DONE_LABEL : DEFAULT_LABEL
+    const actorId = await getOwnerId()
+    if (!actorId) return { applied: 0, error: 'Non autorizzato' }
     let applied = 0
     for (const id of ids) {
-      if (!(await canEditPedItem(id, ownerId))) continue
-      await prisma.pedItem.update({
-        where: { id },
-        data: { status, label },
-      })
-      await syncLinkedShootingReelAfterPedStatusChange({
-        pedItemId: id,
-        newStatus: status,
-        newLabel: label,
-      })
-      applied++
+      const res = await setPedItemDoneForCurrentUser(id, done)
+      if (res.ok) applied++
     }
     revalidatePath('/ped')
     return { applied }
@@ -1187,33 +1369,105 @@ export async function deletePedItem(id: string) {
   revalidatePath('/ped')
 }
 
-export async function togglePedItemDone(id: string): Promise<{ ok: boolean; error?: string }> {
+/**
+ * Imposta il completamento personale dell'utente autenticato (idempotente).
+ * Per contenuti delegati aggiorna solo ownerCompleted o assigneeCompleted dell'attore.
+ * Non accetta userId dal client.
+ */
+export async function setPedItemDoneForCurrentUser(
+  id: string,
+  done: boolean
+): Promise<{
+  ok: boolean
+  error?: string
+  ownerCompleted?: boolean
+  assigneeCompleted?: boolean
+  status?: string
+  label?: string
+}> {
   try {
-    const ownerId = await getOwnerId()
-    if (!ownerId) return { ok: false, error: 'Non autorizzato' }
+    const actorId = await getOwnerId()
+    if (!actorId) return { ok: false, error: 'Non autorizzato' }
 
     const item = await prisma.pedItem.findUnique({
       where: { id },
-      select: { ownerId: true, assignedToUserId: true, status: true, label: true },
+      select: {
+        ownerId: true,
+        assignedToUserId: true,
+        kind: true,
+        status: true,
+        label: true,
+        ownerCompleted: true,
+        assigneeCompleted: true,
+        ownerCompletedAt: true,
+        assigneeCompletedAt: true,
+      },
     })
-    const canToggle = item && (item.ownerId === ownerId || item.assignedToUserId === ownerId)
-    if (!canToggle) return { ok: false, error: 'Non autorizzato' }
+    if (!item) return { ok: false, error: 'Non trovato' }
+    if (item.ownerId !== actorId && item.assignedToUserId !== actorId) {
+      return { ok: false, error: 'Non autorizzato' }
+    }
 
-    const newStatus = item.status === 'DONE' ? 'TODO' : 'DONE'
-    const newLabel = newStatus === 'DONE' ? DONE_LABEL : DEFAULT_LABEL
+    const patch = applyPersonalCompletionChange(item, actorId, done)
     await prisma.pedItem.update({
       where: { id },
-      data: { status: newStatus, label: newLabel },
+      data: {
+        ownerCompleted: patch.ownerCompleted,
+        assigneeCompleted: patch.assigneeCompleted,
+        ownerCompletedAt: patch.ownerCompletedAt,
+        assigneeCompletedAt: patch.assigneeCompletedAt,
+        status: patch.status,
+        label: patch.label,
+      },
     })
 
     await syncLinkedShootingReelAfterPedStatusChange({
       pedItemId: id,
-      newStatus,
-      newLabel,
+      newStatus: patch.status,
+      newLabel: patch.label,
     })
 
     revalidatePath('/ped')
-    return { ok: true }
+    return {
+      ok: true,
+      ownerCompleted: patch.ownerCompleted,
+      assigneeCompleted: patch.assigneeCompleted,
+      status: patch.status,
+      label: patch.label,
+    }
+  } catch (err) {
+    console.error('[setPedItemDoneForCurrentUser]', id, err)
+    return { ok: false, error: err instanceof Error ? err.message : 'Errore nel salvataggio' }
+  }
+}
+
+export async function togglePedItemDone(id: string): Promise<{
+  ok: boolean
+  error?: string
+  ownerCompleted?: boolean
+  assigneeCompleted?: boolean
+  status?: string
+  label?: string
+}> {
+  try {
+    const actorId = await getOwnerId()
+    if (!actorId) return { ok: false, error: 'Non autorizzato' }
+
+    const item = await prisma.pedItem.findUnique({
+      where: { id },
+      select: {
+        ownerId: true,
+        assignedToUserId: true,
+        kind: true,
+        status: true,
+        label: true,
+        ownerCompleted: true,
+        assigneeCompleted: true,
+      },
+    })
+    if (!item) return { ok: false, error: 'Non trovato' }
+    const currentlyDone = isPersonallyCompleted(item, actorId)
+    return setPedItemDoneForCurrentUser(id, !currentlyDone)
   } catch (err) {
     console.error('[togglePedItemDone]', id, err)
     return { ok: false, error: err instanceof Error ? err.message : 'Errore nel salvataggio' }
@@ -1261,7 +1515,15 @@ export async function duplicatePedItem(id: string, targetDate: string, targetIsE
 
   const sourceLabel = getEffectiveLabel(source)
   const dupLabel = sourceLabel === DONE_LABEL ? DEFAULT_LABEL : sourceLabel
+  const completion = initialCompletionOnCreate({
+    kind: source.kind,
+    ownerId,
+    assignedToUserId: assignedTo,
+    label: dupLabel,
+    status: 'TODO',
+  })
   // Non copiare shootingReelId: un Reel non può essere collegato a due task.
+  // Nessun check completato copiato.
   await prisma.pedItem.create({
     data: {
       id: newId,
@@ -1274,8 +1536,12 @@ export async function duplicatePedItem(id: string, targetDate: string, targetIsE
       title: source.title + ' (copia)',
       description: desc,
       priority: source.priority,
-      label: dupLabel,
-      status: 'TODO',
+      label: completion.label,
+      status: completion.status,
+      ownerCompleted: false,
+      assigneeCompleted: false,
+      ownerCompletedAt: null,
+      assigneeCompletedAt: null,
       workId,
       isExtra: !!isExtra,
       sortOrder,
