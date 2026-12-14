@@ -175,6 +175,8 @@ function PedCalendarInner({
   filterType: string
 }) {
   const effectiveViewerId = viewAsUserId ?? currentUserId
+  /** Colori personali: soggetto PED visualizzato. Null in vista globale cliente. */
+  const colorSubjectUserId = alwaysUsePriorityStyle ? null : effectiveViewerId
   const showAsDelegated = useCallback(
     (item: PedItem) =>
       !alwaysUsePriorityStyle &&
@@ -953,6 +955,7 @@ function PedCalendarInner({
         selectedItemIds={selectedItemIds}
         readOnly={readOnly}
         currentUserId={currentUserId}
+        colorSubjectUserId={colorSubjectUserId}
         marquee={marquee}
         calendarScrollRef={calendarScrollRef}
         onMarqueeStart={handleMarqueeStart}

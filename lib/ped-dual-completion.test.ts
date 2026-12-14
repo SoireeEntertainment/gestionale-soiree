@@ -5,6 +5,7 @@ import {
   completionAfterAssigneeChange,
   deriveAggregateStatusLabel,
   displayNameForDualCheck,
+  getChipStyleForSubject,
   getDisplayLabelForSubject,
   getDualCompletionProgress,
   initialCompletionOnCreate,
@@ -12,6 +13,7 @@ import {
   isGloballyCompleted,
   isPersonallyCompleted,
 } from './ped-dual-completion'
+import { PED_LABEL_CHIP_STYLE } from './pedLabels'
 
 const owner = 'owner-1'
 const assignee = 'assignee-1'
@@ -268,6 +270,130 @@ describe('getDisplayLabelForSubject', () => {
     }
     assert.equal(getDisplayLabelForSubject(item, assignee), 'FATTO')
     assert.equal(getDisplayLabelForSubject(item, owner), 'DA_FARE')
+  })
+})
+
+describe('getChipStyleForSubject — colori personali', () => {
+  it('entrambi false → giallo per entrambi i soggetti', () => {
+    const item = delegatedBase()
+    assert.equal(
+      getChipStyleForSubject(item, owner).backgroundColor,
+      PED_LABEL_CHIP_STYLE.DA_FARE.backgroundColor
+    )
+    assert.equal(
+      getChipStyleForSubject(item, assignee).backgroundColor,
+      PED_LABEL_CHIP_STYLE.DA_FARE.backgroundColor
+    )
+  })
+
+  it('solo delegato completato → verde per delegato, giallo per owner', () => {
+    const item = { ...delegatedBase(), assigneeCompleted: true }
+    assert.equal(
+      getChipStyleForSubject(item, assignee).backgroundColor,
+      PED_LABEL_CHIP_STYLE.FATTO.backgroundColor
+    )
+    assert.equal(
+      getChipStyleForSubject(item, owner).backgroundColor,
+      PED_LABEL_CHIP_STYLE.DA_FARE.backgroundColor
+    )
+  })
+
+  it('solo owner completato → verde per owner, giallo per delegato', () => {
+    const item = { ...delegatedBase(), ownerCompleted: true }
+    assert.equal(
+      getChipStyleForSubject(item, owner).backgroundColor,
+      PED_LABEL_CHIP_STYLE.FATTO.backgroundColor
+    )
+    assert.equal(
+      getChipStyleForSubject(item, assignee).backgroundColor,
+      PED_LABEL_CHIP_STYLE.DA_FARE.backgroundColor
+    )
+  })
+
+  it('entrambi completati → verde per entrambi', () => {
+    const item = {
+      ...delegatedBase(),
+      ownerCompleted: true,
+      assigneeCompleted: true,
+      status: 'DONE',
+      label: 'FATTO',
+    }
+    assert.equal(
+      getChipStyleForSubject(item, owner).backgroundColor,
+      PED_LABEL_CHIP_STYLE.FATTO.backgroundColor
+    )
+    assert.equal(
+      getChipStyleForSubject(item, assignee).backgroundColor,
+      PED_LABEL_CHIP_STYLE.FATTO.backgroundColor
+    )
+  })
+
+  it('riapertura di una sola parte: colori divergono di nuovo', () => {
+    const both = {
+      ...delegatedBase(),
+      ownerCompleted: true,
+      assigneeCompleted: true,
+      status: 'DONE',
+      label: 'FATTO',
+    }
+    const after = applyPersonalCompletionChange(both, assignee, false)
+    const item = { ...delegatedBase(), ...after }
+    assert.equal(
+      getChipStyleForSubject(item, owner).backgroundColor,
+      PED_LABEL_CHIP_STYLE.FATTO.backgroundColor
+    )
+    assert.equal(
+      getChipStyleForSubject(item, assignee).backgroundColor,
+      PED_LABEL_CHIP_STYLE.DA_FARE.backgroundColor
+    )
+  })
+
+  it('label rosse/blu aperte preservate se soggetto non ha completato', () => {
+    const red = { ...delegatedBase(), label: 'IN_APPROVAZIONE' }
+    assert.equal(
+      getChipStyleForSubject(red, owner).backgroundColor,
+      PED_LABEL_CHIP_STYLE.IN_APPROVAZIONE.backgroundColor
+    )
+    const blue = { ...delegatedBase(), label: 'PRONTO_NON_PUBBLICATO' }
+    assert.equal(
+      getChipStyleForSubject(blue, assignee).backgroundColor,
+      PED_LABEL_CHIP_STYLE.PRONTO_NON_PUBBLICATO.backgroundColor
+    )
+  })
+
+  it('non-delegato: verde solo se fatto, altrimenti etichetta', () => {
+    const open = {
+      kind: 'CONTENT',
+      ownerId: owner,
+      assignedToUserId: null,
+      status: 'TODO',
+      label: 'DA_FARE',
+      ownerCompleted: false,
+      assigneeCompleted: false,
+    }
+    assert.equal(
+      getChipStyleForSubject(open, owner).backgroundColor,
+      PED_LABEL_CHIP_STYLE.DA_FARE.backgroundColor
+    )
+    const done = { ...open, ownerCompleted: true, status: 'DONE', label: 'FATTO' }
+    assert.equal(
+      getChipStyleForSubject(done, owner).backgroundColor,
+      PED_LABEL_CHIP_STYLE.FATTO.backgroundColor
+    )
+  })
+
+  it('vista globale (subject null) usa label condivisa', () => {
+    const item = {
+      ...delegatedBase(),
+      ownerCompleted: true,
+      assigneeCompleted: false,
+      status: 'TODO',
+      label: 'DA_FARE',
+    }
+    assert.equal(
+      getChipStyleForSubject(item, null).backgroundColor,
+      PED_LABEL_CHIP_STYLE.DA_FARE.backgroundColor
+    )
   })
 })
 
