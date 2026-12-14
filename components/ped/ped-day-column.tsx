@@ -68,7 +68,7 @@ function PedDayColumnInner({
 }: PedDayColumnProps) {
   return (
     <td
-      className={`align-top border border-white/10 p-2 cursor-pointer ${
+      className={`align-top border border-white/10 p-2 cursor-pointer overflow-hidden ${
         isCurrentMonth ? 'bg-dark' : 'bg-white/5'
       }`}
       style={{
@@ -110,7 +110,7 @@ function PedDayColumnInner({
           Rimanenti: {remainingCount} · {remainingPct}%
         </p>
       )}
-      <ul className="space-y-1.5">
+      <ul className="min-w-0 space-y-1.5 overflow-hidden">
         {works.map((work) => {
           const statusMeta = getWorkStatusMeta(work.status)
           return (

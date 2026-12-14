@@ -36,7 +36,11 @@ export function getPriorityStyle(priority: string | null | undefined) {
   return PED_PRIORITY_COLORS[key]
 }
 
-/** Stile per voci PED delegate a un altro utente (mostrate nel calendario del proprietario). */
+/**
+ * @deprecated Sfondo viola pieno rimosso: le card delegate usano i colori etichetta
+ * (`getItemLabelChipStyle`) + badge “Delegato”. Costante lasciata solo per eventuali
+ * import legacy; non usare in UI nuova.
+ */
 export const PED_DELEGATED_STYLE = {
   backgroundColor: 'rgba(124, 58, 237, 0.9)',
   color: '#ffffff',

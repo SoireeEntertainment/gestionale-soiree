@@ -587,28 +587,35 @@ function MobileTaskCard({
           </label>
         )}
         {!readOnly && delegated && (
-          <div className="mt-0.5 flex shrink-0 flex-col gap-1 pr-1" title={`${progress.doneCount}/${progress.total}`}>
-            <label className="flex items-center gap-1 text-[11px] text-white/80">
+          <div
+            className="mt-0.5 flex max-w-[40%] shrink-0 flex-col gap-1 overflow-hidden pr-1"
+            title={`${progress.doneCount}/${progress.total}`}
+          >
+            <label className="flex min-w-0 items-center gap-1 text-[11px] text-white/80">
               <input
                 type="checkbox"
                 checked={!!item.ownerCompleted}
                 disabled={currentUserId !== ownerId}
                 onChange={() => onToggleDone(item.id)}
-                className="h-4 w-4 accent-[var(--accent)]"
+                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
                 aria-label={`Fatto per ${ownerName}`}
               />
-              <span>Fatto per {displayNameForDualCheck(ownerName, assigneeName)}</span>
+              <span className="min-w-0 truncate" title={`Fatto per ${ownerName}`}>
+                {displayNameForDualCheck(ownerName, assigneeName)}
+              </span>
             </label>
-            <label className="flex items-center gap-1 text-[11px] text-white/80">
+            <label className="flex min-w-0 items-center gap-1 text-[11px] text-white/80">
               <input
                 type="checkbox"
                 checked={!!item.assigneeCompleted}
                 disabled={currentUserId !== item.assignedToUserId}
                 onChange={() => onToggleDone(item.id)}
-                className="h-4 w-4 accent-[var(--accent)]"
+                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
                 aria-label={`Fatto per ${assigneeName}`}
               />
-              <span>Fatto per {displayNameForDualCheck(assigneeName, ownerName)}</span>
+              <span className="min-w-0 truncate" title={`Fatto per ${assigneeName}`}>
+                {displayNameForDualCheck(assigneeName, ownerName)}
+              </span>
             </label>
           </div>
         )}
@@ -632,9 +639,28 @@ function MobileTaskCard({
                 🎥 Shooting
               </span>
             )}
+            {delegated && (
+              <span
+                className="inline-flex items-center rounded-full border border-white/25 bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/90"
+                title="Contenuto delegato"
+              >
+                Delegato
+              </span>
+            )}
             {item.assignedTo && item.assignedToUserId && (
-              <span className="rounded bg-violet-600/40 px-2 py-0.5 text-[11px] text-white/90">
+              <span
+                className="max-w-[10rem] truncate rounded border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] text-white/90"
+                title={item.assignedTo.name}
+              >
                 {item.assignedTo.name}
+              </span>
+            )}
+            {item.owner?.name && (
+              <span
+                className="max-w-[12rem] truncate rounded border border-white/10 bg-transparent px-2 py-0.5 text-[11px] text-white/55"
+                title={`Dal PED di ${item.owner.name}`}
+              >
+                Dal PED di {item.owner.name}
               </span>
             )}
           </div>

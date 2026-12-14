@@ -103,7 +103,7 @@ function PedWeekRowInner({
         />
       ))}
       <td
-        className="align-top border border-white/10 p-2 bg-white/5"
+        className="align-top border border-white/10 p-2 bg-white/5 overflow-hidden"
         style={{
           width: columnWidths[5],
           minWidth: MIN_COL_WIDTH,
@@ -125,7 +125,7 @@ function PedWeekRowInner({
             </button>
           )}
         </div>
-        <ul className="space-y-1.5">
+        <ul className="min-w-0 space-y-1.5 overflow-hidden">
           {weekendWorks.map((work) => {
             const statusMeta = getWorkStatusMeta(work.status)
             const dayLabel = new Date(work.date + 'T00:00:00.000Z').toLocaleDateString('it-IT', {
