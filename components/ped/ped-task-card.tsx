@@ -1,7 +1,7 @@
 'use client'
 
 import { memo, type MutableRefObject, type MouseEvent, type DragEvent } from 'react'
-import { PED_ITEM_TYPE_LABELS, PED_DELEGATED_STYLE } from '@/lib/ped-utils'
+import { PED_ITEM_TYPE_LABELS } from '@/lib/ped-utils'
 import { getItemLabelChipStyle } from '@/lib/pedLabels'
 import {
   displayNameForDualCheck,
@@ -12,6 +12,10 @@ import {
 import type { PedItem } from './ped-types'
 
 export const DRAG_TYPE = 'application/x-ped-item'
+
+/** Chip “Delegato” coerente con i badge Lavoro / status già usati nel PED. */
+const DELEGATED_BADGE_CLASS =
+  'inline-flex max-w-full shrink-0 items-center rounded-full border border-white/30 bg-black/25 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white/95'
 
 export type PedTaskCardProps = {
   item: PedItem
@@ -49,7 +53,8 @@ function PedTaskCardInner({
   getSelectedIds,
   justDraggedRef,
 }: PedTaskCardProps) {
-  const itemStyle = isDelegated ? PED_DELEGATED_STYLE : getItemLabelChipStyle(item)
+  // Sempre colori etichetta (DA_FARE / FATTO / …); la delega si segnala col badge, non con sfondo viola.
+  const itemStyle = getItemLabelChipStyle(item)
   const itemDate = item.date.slice(0, 10)
   const ownerId = item.ownerId ?? item.owner?.id ?? ''
   const delegated =
@@ -59,18 +64,20 @@ function PedTaskCardInner({
       ownerId,
       assignedToUserId: item.assignedToUserId,
     })
-  const myDone = currentUserId ? isPersonallyCompleted(
-    {
-      kind: item.kind,
-      ownerId,
-      assignedToUserId: item.assignedToUserId,
-      status: item.status,
-      label: item.label,
-      ownerCompleted: item.ownerCompleted,
-      assigneeCompleted: item.assigneeCompleted,
-    },
-    currentUserId
-  ) : item.status === 'DONE'
+  const myDone = currentUserId
+    ? isPersonallyCompleted(
+        {
+          kind: item.kind,
+          ownerId,
+          assignedToUserId: item.assignedToUserId,
+          status: item.status,
+          label: item.label,
+          ownerCompleted: item.ownerCompleted,
+          assigneeCompleted: item.assigneeCompleted,
+        },
+        currentUserId
+      )
+    : item.status === 'DONE'
   const progress = getDualCompletionProgress({
     kind: item.kind,
     ownerId,
@@ -86,8 +93,8 @@ function PedTaskCardInner({
   const ownerLabel = displayNameForDualCheck(ownerName, assigneeName)
   const assigneeLabel = displayNameForDualCheck(assigneeName, ownerName)
   const canToggleMine =
-    !readOnly &&
-    (currentUserId === ownerId || currentUserId === item.assignedToUserId)
+    !readOnly && (currentUserId === ownerId || currentUserId === item.assignedToUserId)
+  const fromPedTitle = item.owner?.name ? `Dal PED di ${item.owner.name}` : undefined
 
   return (
     <li
@@ -134,16 +141,16 @@ function PedTaskCardInner({
             }
       }
       onContextMenu={readOnly ? undefined : (e) => onOpenContextMenu(e, item)}
-      className={`text-xs flex items-center gap-2 rounded px-2 py-1.5 ${readOnly ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'} ${isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-dark' : ''}`}
+      className={`text-xs flex min-w-0 items-center gap-1.5 overflow-hidden rounded px-2 py-1.5 ${readOnly ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'} ${isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-dark' : ''}`}
       style={itemStyle}
     >
       {delegated ? (
         <div
-          className="flex shrink-0 flex-col gap-0.5"
+          className="flex max-w-[42%] shrink-0 flex-col gap-0.5 overflow-hidden"
           onClick={(e) => e.stopPropagation()}
           title={`${progress.doneCount}/${progress.total}`}
         >
-          <label className="flex items-center gap-1 text-[10px] leading-none">
+          <label className="flex min-w-0 items-center gap-1 text-[10px] leading-none">
             <input
               type="checkbox"
               checked={!!item.ownerCompleted}
@@ -156,13 +163,15 @@ function PedTaskCardInner({
                       onToggleDone(item.id)
                     }
               }
-              className="shrink-0 border-white/50 scale-90"
+              className="shrink-0 scale-90 border-white/50"
               aria-label={`Fatto per ${ownerName}`}
               title={currentUserId !== ownerId ? 'Solo lettura: conferma di un altro utente' : undefined}
             />
-            <span className="opacity-90 whitespace-nowrap">Fatto per {ownerLabel}</span>
+            <span className="min-w-0 truncate opacity-90" title={`Fatto per ${ownerName}`}>
+              {ownerLabel}
+            </span>
           </label>
-          <label className="flex items-center gap-1 text-[10px] leading-none">
+          <label className="flex min-w-0 items-center gap-1 text-[10px] leading-none">
             <input
               type="checkbox"
               checked={!!item.assigneeCompleted}
@@ -175,7 +184,7 @@ function PedTaskCardInner({
                       onToggleDone(item.id)
                     }
               }
-              className="shrink-0 border-white/50 scale-90"
+              className="shrink-0 scale-90 border-white/50"
               aria-label={`Fatto per ${assigneeName}`}
               title={
                 currentUserId !== item.assignedToUserId
@@ -183,7 +192,9 @@ function PedTaskCardInner({
                   : undefined
               }
             />
-            <span className="opacity-90 whitespace-nowrap">Fatto per {assigneeLabel}</span>
+            <span className="min-w-0 truncate opacity-90" title={`Fatto per ${assigneeName}`}>
+              {assigneeLabel}
+            </span>
           </label>
         </div>
       ) : (
@@ -204,7 +215,9 @@ function PedTaskCardInner({
         />
       )}
       {isDelegated && (
-        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide opacity-90">Delegato</span>
+        <span className={DELEGATED_BADGE_CLASS} title="Contenuto delegato">
+          Delegato
+        </span>
       )}
       {item.shootingReelId ? (
         <span className="shrink-0 opacity-70" title="Collegato a shooting Reel" aria-label="Collegato a shooting">
@@ -212,7 +225,7 @@ function PedTaskCardInner({
         </span>
       ) : null}
       <span
-        className={`text-left truncate flex-1 min-w-0 font-medium ${readOnly ? '' : 'cursor-pointer hover:underline'}`}
+        className={`min-w-0 flex-1 truncate text-left font-medium ${readOnly ? '' : 'cursor-pointer hover:underline'}`}
         onDoubleClick={
           readOnly
             ? undefined
@@ -223,6 +236,11 @@ function PedTaskCardInner({
               }
         }
         role={readOnly ? undefined : 'button'}
+        title={
+          isExtra
+            ? `${item.client.name} · ${item.title}`
+            : `${item.client.name} · ${PED_ITEM_TYPE_LABELS[item.type] ?? item.type} · ${item.title}`
+        }
       >
         {isExtra ? (
           <>
@@ -235,9 +253,12 @@ function PedTaskCardInner({
           </>
         )}
       </span>
-      {item.owner?.name && (
-        <span className="shrink-0 text-[10px] text-white/60" title={`Creato da: ${item.owner.name}`}>
-          Dal PED di {item.owner.name}
+      {fromPedTitle && (
+        <span
+          className="min-w-0 max-w-[32%] shrink truncate text-[10px] text-white/70"
+          title={fromPedTitle}
+        >
+          {fromPedTitle}
         </span>
       )}
     </li>

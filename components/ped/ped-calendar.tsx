@@ -149,9 +149,9 @@ function PedCalendarInner({
   workDeadlines?: WorkDeadlineItem[]
   dailyStats: Record<string, { total: number; done: number; remainingPct: number; remainingCount?: number }>
   currentUserId: string
-  /** Quando si visualizza il PED di un altro utente, lo stile "delegated" è calcolato rispetto a lui (i suoi colori). */
+  /** Quando si visualizza il PED di un altro utente, il badge “Delegato” è calcolato rispetto a lui. */
   viewAsUserId?: string | null
-  /** In scheda cliente: mostra sempre i colori per priorità (come le vede l'owner), mai viola "delegated". */
+  /** In scheda cliente: non marcare come “Delegato” (sempre stile etichetta standard). */
   alwaysUsePriorityStyle?: boolean
   readOnly?: boolean
   onOpenAdd?: (dateKey: string) => void
