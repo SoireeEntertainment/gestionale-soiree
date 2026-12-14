@@ -18,6 +18,7 @@ export type PedWeekRowProps = {
   columnWidths: number[]
   readOnly: boolean
   currentUserId: string
+  colorSubjectUserId: string | null
   selectedItemIds: Set<string>
   onDragOver: (e: DragEvent) => void
   onDropOnDay: (dateKey: string, e: DragEvent) => void
@@ -46,6 +47,7 @@ function PedWeekRowInner({
   columnWidths,
   readOnly,
   currentUserId,
+  colorSubjectUserId,
   selectedItemIds,
   onDragOver,
   onDropOnDay,
@@ -85,6 +87,7 @@ function PedWeekRowInner({
           colWidth={columnWidths[colIndex]}
           readOnly={readOnly}
           currentUserId={currentUserId}
+          colorSubjectUserId={colorSubjectUserId}
           selectedItemIds={selectedItemIds}
           onDragOver={onDragOver}
           onDropOnDay={onDropOnDay}
@@ -169,6 +172,7 @@ function PedWeekRowInner({
               isDelegated={showAsDelegated(item)}
               readOnly={readOnly}
               currentUserId={currentUserId}
+              colorSubjectUserId={colorSubjectUserId}
               index={index}
               dateKey={weekStartKey}
               isExtra
@@ -214,6 +218,8 @@ function pedWeekRowPropsAreEqual(prev: PedWeekRowProps, next: PedWeekRowProps): 
   if (prev.extraItems !== next.extraItems) return false
   if (prev.weekendWorks !== next.weekendWorks) return false
   if (prev.readOnly !== next.readOnly) return false
+  if (prev.currentUserId !== next.currentUserId) return false
+  if (prev.colorSubjectUserId !== next.colorSubjectUserId) return false
   if (prev.columnWidths !== next.columnWidths) {
     if (
       prev.columnWidths.length !== next.columnWidths.length ||

@@ -3,7 +3,13 @@
  * assignedToUserId valorizzato e diverso da ownerId).
  * Unico punto di verità per UI, stats, actions, AI.
  */
-import { DEFAULT_LABEL, DONE_LABEL, getEffectiveLabel, type PedLabel } from '@/lib/pedLabels'
+import {
+  DEFAULT_LABEL,
+  DONE_LABEL,
+  getEffectiveLabel,
+  PED_LABEL_CHIP_STYLE,
+  type PedLabel,
+} from '@/lib/pedLabels'
 
 export type PedCompletionFields = {
   kind: string
@@ -115,6 +121,23 @@ export function getDisplayLabelForSubject(item: PedCompletionFields, subjectUser
   }
   const effective = getEffectiveLabel(item)
   return effective === DONE_LABEL ? DEFAULT_LABEL : effective
+}
+
+/**
+ * Colori chip card PED.
+ * Con `subjectUserId`: verde se quel soggetto ha completato la propria parte;
+ * altrimenti colore dell'etichetta editoriale aperta (giallo/rosso/blu).
+ * Senza soggetto (vista globale cliente): colori dallo stato/label condiviso.
+ * Non muta i campi persistiti.
+ */
+export function getChipStyleForSubject(
+  item: PedCompletionFields,
+  subjectUserId: string | null | undefined
+): { backgroundColor: string; color: string } {
+  if (!subjectUserId) {
+    return PED_LABEL_CHIP_STYLE[getEffectiveLabel(item)]
+  }
+  return PED_LABEL_CHIP_STYLE[getDisplayLabelForSubject(item, subjectUserId)]
 }
 
 /** Derivazione status/label aggregati da applicare al record. */

@@ -22,6 +22,7 @@ export type PedCalendarGridProps = {
   selectedItemIds: Set<string>
   readOnly: boolean
   currentUserId: string
+  colorSubjectUserId: string | null
   marquee: { startX: number; startY: number; endX: number; endY: number } | null
   calendarScrollRef: RefObject<HTMLDivElement | null>
   onMarqueeStart: (e: MouseEvent) => void
@@ -52,6 +53,7 @@ function PedCalendarGridInner({
   selectedItemIds,
   readOnly,
   currentUserId,
+  colorSubjectUserId,
   marquee,
   calendarScrollRef,
   onMarqueeStart,
@@ -146,6 +148,7 @@ function PedCalendarGridInner({
                 columnWidths={columnWidths}
                 readOnly={readOnly}
                 currentUserId={currentUserId}
+                colorSubjectUserId={colorSubjectUserId}
                 selectedItemIds={selectedItemIds}
                 onDragOver={onDragOver}
                 onDropOnDay={onDropOnDay}
@@ -183,6 +186,8 @@ function pedCalendarGridPropsAreEqual(prev: PedCalendarGridProps, next: PedCalen
   }
   if (prev.selectedCount !== next.selectedCount) return false
   if (prev.readOnly !== next.readOnly) return false
+  if (prev.currentUserId !== next.currentUserId) return false
+  if (prev.colorSubjectUserId !== next.colorSubjectUserId) return false
   if (prev.marquee !== next.marquee) return false
   if (prev.columnWidths !== next.columnWidths) {
     if (

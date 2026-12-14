@@ -9,6 +9,7 @@ import { addDaysToDateString, getISOWeekStartKey, PED_ITEM_TYPE_LABELS } from '@
 import { getEffectiveLabel, PED_LABEL_CONFIG, PED_LABELS, type PedLabel } from '@/lib/pedLabels'
 import {
   displayNameForDualCheck,
+  getDisplayLabelForSubject,
   getDualCompletionProgress,
   isDelegatedContent,
   isPersonallyCompleted,
@@ -250,6 +251,7 @@ export function PedMobileAgenda({
                     item={item}
                     readOnly={readOnly}
                     currentUserId={currentUserId}
+                    colorSubjectUserId={viewAsUserId ?? currentUserId}
                     onOpenEdit={onOpenEdit}
                     onToggleDone={onToggleDone}
                     onOpenMenu={() => setMenuItem(item)}
@@ -286,6 +288,7 @@ export function PedMobileAgenda({
                 item={item}
                 readOnly={readOnly}
                 currentUserId={currentUserId}
+                colorSubjectUserId={viewAsUserId ?? currentUserId}
                 onOpenEdit={onOpenEdit}
                 onToggleDone={onToggleDone}
                 onOpenMenu={() => setMenuItem(item)}
@@ -529,6 +532,7 @@ function MobileTaskCard({
   item,
   readOnly,
   currentUserId,
+  colorSubjectUserId,
   onOpenEdit,
   onToggleDone,
   onOpenMenu,
@@ -536,30 +540,30 @@ function MobileTaskCard({
   item: PedItem
   readOnly: boolean
   currentUserId: string
+  colorSubjectUserId: string
   onOpenEdit: (item: PedItem) => void
   onToggleDone: (id: string) => void
   onOpenMenu: () => void
 }) {
-  const label = getEffectiveLabel(item)
+  const ownerId = item.ownerId ?? item.owner?.id ?? ''
+  const completionFields = {
+    kind: item.kind,
+    ownerId,
+    assignedToUserId: item.assignedToUserId,
+    status: item.status,
+    label: item.label,
+    ownerCompleted: item.ownerCompleted,
+    assigneeCompleted: item.assigneeCompleted,
+  }
+  // Label/colori personali del soggetto PED (non persistiti).
+  const label = getDisplayLabelForSubject(completionFields, colorSubjectUserId)
   const labelConfig = PED_LABEL_CONFIG[label]
   const typeLabel = PED_ITEM_TYPE_LABELS[item.type] ?? item.type
   const isShooting = item.type === 'SHOOTING' || Boolean(item.shootingReelId)
-  const ownerId = item.ownerId ?? item.owner?.id ?? ''
   const delegated =
     !!ownerId &&
     isDelegatedContent({ kind: item.kind, ownerId, assignedToUserId: item.assignedToUserId })
-  const myDone = isPersonallyCompleted(
-    {
-      kind: item.kind,
-      ownerId,
-      assignedToUserId: item.assignedToUserId,
-      status: item.status,
-      label: item.label,
-      ownerCompleted: item.ownerCompleted,
-      assigneeCompleted: item.assigneeCompleted,
-    },
-    currentUserId
-  )
+  const myDone = isPersonallyCompleted(completionFields, currentUserId)
   const ownerName = item.owner?.name ?? 'Owner'
   const assigneeName = item.assignedTo?.name ?? 'Delegato'
   const progress = getDualCompletionProgress({
@@ -573,7 +577,10 @@ function MobileTaskCard({
   })
 
   return (
-    <div className="rounded-xl border border-accent/20 bg-dark/80 p-3 min-w-0">
+    <div
+      className="rounded-xl border border-accent/20 bg-dark/80 p-3 min-w-0"
+      style={{ borderLeftWidth: 4, borderLeftColor: labelConfig.backgroundColor }}
+    >
       <div className="flex items-start gap-2">
         {!readOnly && !delegated && (
           <label className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center">

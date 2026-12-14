@@ -2,9 +2,9 @@
 
 import { memo, type MutableRefObject, type MouseEvent, type DragEvent } from 'react'
 import { PED_ITEM_TYPE_LABELS } from '@/lib/ped-utils'
-import { getItemLabelChipStyle } from '@/lib/pedLabels'
 import {
   displayNameForDualCheck,
+  getChipStyleForSubject,
   getDualCompletionProgress,
   isDelegatedContent,
   isPersonallyCompleted,
@@ -24,6 +24,11 @@ export type PedTaskCardProps = {
   readOnly: boolean
   /** Utente autenticato (per abilitare solo il proprio check). */
   currentUserId: string
+  /**
+   * Soggetto del PED visualizzato (viewAsUserId o currentUserId).
+   * Determina i colori personali. Null = vista globale (es. PED cliente).
+   */
+  colorSubjectUserId: string | null
   index: number
   dateKey: string
   isExtra: boolean
@@ -42,6 +47,7 @@ function PedTaskCardInner({
   isDelegated,
   readOnly,
   currentUserId,
+  colorSubjectUserId,
   index,
   dateKey,
   isExtra,
@@ -53,10 +59,19 @@ function PedTaskCardInner({
   getSelectedIds,
   justDraggedRef,
 }: PedTaskCardProps) {
-  // Sempre colori etichetta (DA_FARE / FATTO / …); la delega si segnala col badge, non con sfondo viola.
-  const itemStyle = getItemLabelChipStyle(item)
-  const itemDate = item.date.slice(0, 10)
   const ownerId = item.ownerId ?? item.owner?.id ?? ''
+  const completionFields = {
+    kind: item.kind,
+    ownerId,
+    assignedToUserId: item.assignedToUserId,
+    status: item.status,
+    label: item.label,
+    ownerCompleted: item.ownerCompleted,
+    assigneeCompleted: item.assigneeCompleted,
+  }
+  // Colori personali del soggetto PED (non mutano label/status persistiti).
+  const itemStyle = getChipStyleForSubject(completionFields, colorSubjectUserId)
+  const itemDate = item.date.slice(0, 10)
   const delegated =
     !!ownerId &&
     isDelegatedContent({
@@ -65,28 +80,9 @@ function PedTaskCardInner({
       assignedToUserId: item.assignedToUserId,
     })
   const myDone = currentUserId
-    ? isPersonallyCompleted(
-        {
-          kind: item.kind,
-          ownerId,
-          assignedToUserId: item.assignedToUserId,
-          status: item.status,
-          label: item.label,
-          ownerCompleted: item.ownerCompleted,
-          assigneeCompleted: item.assigneeCompleted,
-        },
-        currentUserId
-      )
+    ? isPersonallyCompleted(completionFields, currentUserId)
     : item.status === 'DONE'
-  const progress = getDualCompletionProgress({
-    kind: item.kind,
-    ownerId,
-    assignedToUserId: item.assignedToUserId,
-    status: item.status,
-    label: item.label,
-    ownerCompleted: item.ownerCompleted,
-    assigneeCompleted: item.assigneeCompleted,
-  })
+  const progress = getDualCompletionProgress(completionFields)
 
   const ownerName = item.owner?.name ?? 'Owner'
   const assigneeName = item.assignedTo?.name ?? 'Delegato'
@@ -284,6 +280,7 @@ function pedTaskCardPropsAreEqual(prev: PedTaskCardProps, next: PedTaskCardProps
     prev.isDelegated === next.isDelegated &&
     prev.readOnly === next.readOnly &&
     prev.currentUserId === next.currentUserId &&
+    prev.colorSubjectUserId === next.colorSubjectUserId &&
     prev.index === next.index &&
     prev.dateKey === next.dateKey &&
     prev.isExtra === next.isExtra
