@@ -7,6 +7,7 @@ import { getTeamLoadOverview } from '@/app/actions/profilo'
 import { getDashboardTaskStats, getDashboardWorkStats } from '@/app/actions/dashboard'
 import type { PedLabel } from '@/lib/pedLabels'
 import { DashboardGrid } from '@/components/dashboard/dashboard-grid'
+import { workAssignedToUserWhere } from '@/lib/work-assignees'
 
 export default async function DashboardPage() {
   await connection()
@@ -42,7 +43,7 @@ export default async function DashboardPage() {
     const now = new Date()
     const today = now.toISOString().slice(0, 10)
     const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
-    const assignedWhere = { assignedToUserId: user.id }
+    const assignedWhere = workAssignedToUserWhere(user.id)
     const includeRel = { client: true, category: true, assignedTo: true }
 
     const [pedResult, overviewResult, taskResult, workResult, clientsCount, worksCount, inDeadline, expired, inReview] = await Promise.all([

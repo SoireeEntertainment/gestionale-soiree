@@ -22,6 +22,8 @@ import { computePedStatsFromItems } from '@/lib/ped-stats'
 import { WORK_STATUS_META, normalizeWorkStatus, getWorkStatusMeta } from '@/lib/work-status'
 import { showToast } from '@/lib/toast'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { WorkAssigneeMultiSelect } from '@/components/works/work-assignee-multi-select'
+import { unionWorkAssigneeIds } from '@/lib/work-assignees'
 
 const PedCalendar = dynamic(
   () => import('./ped-calendar').then((m) => ({ default: m.PedCalendar })),
@@ -193,7 +195,7 @@ export function PedView({
     status: string
     priority: '' | 'LOW' | 'MEDIUM' | 'HIGH'
     deadline: string
-    assignedToUserId: string
+    assigneeUserIds: string[]
   } | null>(null)
   const [workSaving, setWorkSaving] = useState(false)
   const [workContextMenu, setWorkContextMenu] = useState<{ x: number; y: number; work: WorkDeadlineItem } | null>(null)
@@ -686,7 +688,10 @@ export function PedView({
       status: normalizeWorkStatus(selectedWork.status) ?? 'TODO',
       priority: (selectedWork.priority as 'LOW' | 'MEDIUM' | 'HIGH' | null) ?? '',
       deadline: selectedWork.deadline ? selectedWork.deadline.slice(0, 10) : '',
-      assignedToUserId: selectedWork.assignedToUserId ?? '',
+      assigneeUserIds: unionWorkAssigneeIds(
+        selectedWork.assignedToUserId,
+        selectedWork.assigneeUserIds ?? []
+      ),
     })
   }, [selectedWork])
 
@@ -704,7 +709,8 @@ export function PedView({
         status: normalizeWorkStatus(workEditDraft.status) ?? 'TODO',
         priority: workEditDraft.priority || null,
         deadline: workEditDraft.deadline || null,
-        assignedToUserId: workEditDraft.assignedToUserId || null,
+        assigneeUserIds: workEditDraft.assigneeUserIds,
+        assignedToUserId: workEditDraft.assigneeUserIds[0] ?? null,
       })
       showToast('Lavoro aggiornato', 'success')
       setSelectedWork(null)
@@ -1134,30 +1140,23 @@ export function PedView({
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm text-white/70 mb-1">Deadline</label>
-                  <input
-                    type="date"
-                    value={workEditDraft.deadline}
-                    onChange={(e) => setWorkEditDraft((d) => (d ? { ...d, deadline: e.target.value } : d))}
-                    className="w-full px-3 py-2 bg-dark border border-accent/20 rounded text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm text-white/70 mb-1">Assegnato a</label>
-                  <select
-                    value={workEditDraft.assignedToUserId}
-                    onChange={(e) => setWorkEditDraft((d) => (d ? { ...d, assignedToUserId: e.target.value } : d))}
-                    className="w-full px-3 py-2 bg-dark border border-accent/20 rounded text-white"
-                  >
-                    <option value="">Nessuno</option>
-                    {users.map((u) => (
-                      <option key={u.id} value={u.id}>{u.name}</option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className="block text-sm text-white/70 mb-1">Deadline</label>
+                <input
+                  type="date"
+                  value={workEditDraft.deadline}
+                  onChange={(e) => setWorkEditDraft((d) => (d ? { ...d, deadline: e.target.value } : d))}
+                  className="w-full px-3 py-2 bg-dark border border-accent/20 rounded text-white"
+                />
               </div>
+              <WorkAssigneeMultiSelect
+                users={users}
+                value={workEditDraft.assigneeUserIds}
+                onChange={(assigneeUserIds) =>
+                  setWorkEditDraft((d) => (d ? { ...d, assigneeUserIds } : d))
+                }
+                label="Assegnato a"
+              />
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="ghost" onClick={() => setSelectedWork(null)} disabled={workSaving}>Annulla</Button>
                 <Button onClick={() => void handleSaveWorkFromPed()} disabled={workSaving}>

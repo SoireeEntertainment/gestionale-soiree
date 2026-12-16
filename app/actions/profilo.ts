@@ -11,6 +11,7 @@ import {
   getPedMonthlyTaskCountForUser,
 } from '@/app/actions/ped'
 import type { PedLabel } from '@/lib/pedLabels'
+import { workAssignedToUserWhere } from '@/lib/work-assignees'
 
 const ACTIVE_STATUSES = ['TODO', 'IN_PROGRESS', 'IN_REVIEW', 'WAITING_CLIENT', 'PAUSED']
 const CLOSED_STATUSES = ['DONE', 'CANCELED']
@@ -23,7 +24,7 @@ export async function getProfileKpis(userId: string) {
   const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
   const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
 
-  const assignedWhere = { assignedToUserId: userId }
+  const assignedWhere = workAssignedToUserWhere(userId)
 
   const [activeCount, dueIn7Count, overdueCount, inReviewOrWaitingCount] = await Promise.all([
     prisma.work.count({
@@ -73,7 +74,7 @@ export async function getMyWorksActive(userId: string, filters?: {
   const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
   const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
 
-  const where: any = { assignedToUserId: userId, status: { in: ACTIVE_STATUSES } }
+  const where: any = { ...workAssignedToUserWhere(userId), status: { in: ACTIVE_STATUSES } }
   if (filters?.status) where.status = filters.status
   if (filters?.categoryId) where.categoryId = filters.categoryId
   if (filters?.priority) where.priority = filters.priority
@@ -101,7 +102,7 @@ export async function getMyWorksArchive(userId: string, filters?: {
   const user = await getCurrentUser()
   if (!user || user.id !== userId) throw new Error('Non autorizzato')
 
-  const where: any = { assignedToUserId: userId, status: { in: CLOSED_STATUSES } }
+  const where: any = { ...workAssignedToUserWhere(userId), status: { in: CLOSED_STATUSES } }
   if (filters?.clientId) where.clientId = filters.clientId
   if (filters?.categoryId) where.categoryId = filters.categoryId
   if (filters?.dateFrom || filters?.dateTo) {
@@ -127,9 +128,7 @@ export async function getProfileCalendarWorks(userId: string, range: 'today' | '
   const end30 = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
 
   const works = await prisma.work.findMany({
-    where: {
-      assignedToUserId: userId,
-      status: { in: ACTIVE_STATUSES },
+    where: { ...workAssignedToUserWhere(userId), status: { in: ACTIVE_STATUSES },
       deadline: { gte: start, lte: end30 },
     },
     include: { client: true, category: true },
@@ -146,7 +145,7 @@ export async function getProfileRecentComments(userId: string, limit = 10) {
   try {
     return await prisma.workComment.findMany({
       where: {
-        work: { assignedToUserId: userId },
+        work: workAssignedToUserWhere(userId),
       },
       include: {
         work: { select: { id: true, title: true } },
@@ -172,9 +171,7 @@ export async function getWeeklyLoad(userId: string) {
   weekEnd.setUTCHours(23, 59, 59, 999)
 
   const works = await prisma.work.findMany({
-    where: {
-      assignedToUserId: userId,
-      status: { in: ACTIVE_STATUSES },
+    where: { ...workAssignedToUserWhere(userId), status: { in: ACTIVE_STATUSES },
       deadline: { gte: weekStart, lte: weekEnd },
     },
   })
@@ -209,9 +206,7 @@ export async function getAssignedWorkActiveCount(userId: string): Promise<number
   if (!isSelf && !isOverviewAdmin(user)) throw new Error('Non autorizzato')
 
   return prisma.work.count({
-    where: {
-      assignedToUserId: userId,
-      status: { in: ACTIVE_STATUSES },
+    where: { ...workAssignedToUserWhere(userId), status: { in: ACTIVE_STATUSES },
     },
   })
 }
@@ -230,9 +225,7 @@ export async function getAssignedWorkWeeklyCount(userId: string): Promise<number
   weekEnd.setUTCHours(23, 59, 59, 999)
 
   return prisma.work.count({
-    where: {
-      assignedToUserId: userId,
-      status: { in: ACTIVE_STATUSES },
+    where: { ...workAssignedToUserWhere(userId), status: { in: ACTIVE_STATUSES },
       deadline: { gte: weekStart, lte: weekEnd },
     },
   })
@@ -248,9 +241,7 @@ export async function getAssignedWorkDailyCount(userId: string, dateKey: string)
   const dayStart = new Date(dateKey + 'T00:00:00.000Z')
   const dayEnd = new Date(dateKey + 'T23:59:59.999Z')
   return prisma.work.count({
-    where: {
-      assignedToUserId: userId,
-      status: { in: ACTIVE_STATUSES },
+    where: { ...workAssignedToUserWhere(userId), status: { in: ACTIVE_STATUSES },
       deadline: { gte: dayStart, lte: dayEnd },
     },
   })
@@ -267,9 +258,7 @@ export async function getAssignedWorkMonthlyCount(userId: string): Promise<numbe
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0))
   const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999))
   return prisma.work.count({
-    where: {
-      assignedToUserId: userId,
-      status: { in: ACTIVE_STATUSES },
+    where: { ...workAssignedToUserWhere(userId), status: { in: ACTIVE_STATUSES },
       deadline: { gte: monthStart, lte: monthEnd },
     },
   })

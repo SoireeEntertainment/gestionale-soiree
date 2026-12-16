@@ -21,24 +21,28 @@ import {
   scheduleWorkNotificationProcessing,
   uniqueIds,
 } from '@/lib/work-notifications'
+import {
+  resolveWorkAssigneeUpdate,
+  syncWorkAssigneesInTransaction,
+  unionWorkAssigneeIds,
+  workAssignedToUserWhere,
+} from '@/lib/work-assignees'
+
+function revalidateAssigneePaths(userIds: Array<string | null | undefined>) {
+  for (const id of uniqueIds(userIds)) {
+    revalidatePath(`/works/person/${id}`)
+  }
+  revalidatePath('/works')
+  revalidatePath('/ped')
+  revalidatePath('/profilo')
+  revalidatePath('/dashboard')
+}
 
 function parseWorkDateField(value: string | undefined | null): Date | null {
   if (!value || typeof value !== 'string' || value.trim() === '') return null
   const trimmed = value.trim().slice(0, 10)
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return dateOnlyToDbDate(trimmed)
   return parseDeadlineFromInput(value)
-}
-
-async function getCurrentAssigneeIdsForWork(workId: string): Promise<string[]> {
-  const row = await prisma.work.findUnique({
-    where: { id: workId },
-    select: {
-      assignedToUserId: true,
-      assignees: { select: { userId: true } },
-    },
-  })
-  if (!row) return []
-  return uniqueIds([row.assignedToUserId, ...row.assignees.map((a) => a.userId)])
 }
 
 async function loadWorkNotificationContext(workId: string) {
@@ -100,9 +104,14 @@ export async function createWork(data: unknown) {
     }
   }
 
-  const assigneeSet = new Set<string>(assigneeUserIds ?? [])
-  if (workFields.assignedToUserId) assigneeSet.add(workFields.assignedToUserId)
-  const list = [...assigneeSet]
+  const resolvedCreate = resolveWorkAssigneeUpdate({
+    currentPrimaryId: null,
+    currentAssigneeIds: [],
+    assigneeUserIds: assigneeUserIds ?? (workFields.assignedToUserId ? [workFields.assignedToUserId] : []),
+    assignedToUserId: workFields.assignedToUserId ?? null,
+    assignedToUserIdProvided: true,
+  })
+  const list = resolvedCreate.nextIds
 
   let work
   try {
@@ -111,6 +120,7 @@ export async function createWork(data: unknown) {
         changedByUserId: user.id,
         workCreate: {
           ...workFields,
+          assignedToUserId: null,
           startDate: startDateParsed,
           deadline: deadlineDate,
           originalDeadline: deadlineDate,
@@ -118,35 +128,26 @@ export async function createWork(data: unknown) {
         },
       })
 
-      let result = created
-      if (list.length > 0) {
-        await tx.workAssignee.createMany({
-          data: list.map((userId) => ({ workId: created.id, userId, role: 'ASSIGNEE' })),
-          skipDuplicates: true,
-        })
-        if (!created.assignedToUserId && list[0]) {
-          result = await tx.work.update({
-            where: { id: created.id },
-            data: { assignedToUserId: list[0] },
-            include: { client: true, category: true },
-          })
-        }
-      }
+      const synced = await syncWorkAssigneesInTransaction(tx, created.id, list, {
+        previousPrimaryId: null,
+        preferredPrimaryId: workFields.assignedToUserId ?? list[0] ?? null,
+      })
 
-      if (list.length > 0) {
-        const full = await tx.work.findUniqueOrThrow({
-          where: { id: result.id },
-          include: { client: true, category: true },
-        })
+      const full = await tx.work.findUniqueOrThrow({
+        where: { id: created.id },
+        include: { client: true, category: true },
+      })
+
+      if (synced.nextIds.length > 0) {
         await enqueueWorkNotifications(tx, {
           eventType: 'WORK_CREATED',
           actor: { id: user.id, name: user.name },
           snapshot: buildWorkSnapshot(full),
-          recipientUserIds: list,
+          recipientUserIds: synced.nextIds,
         })
       }
 
-      return result
+      return full
     })
   } catch (error) {
     if (
@@ -167,59 +168,58 @@ export async function createWork(data: unknown) {
     console.error('[createWork] default steps error', { workId: work.id, error: stepsErr })
   }
 
-  revalidatePath('/works')
+  revalidateAssigneePaths(list)
   revalidatePath(`/clients/${validated.clientId}`)
   revalidatePath('/tasks')
-  revalidatePath('/profilo')
-  const workOut =
-    list.length > 0 && !work.assignedToUserId
-      ? await prisma.work.findUniqueOrThrow({
-          where: { id: work.id },
-          include: { client: true, category: true },
-        })
-      : work
 
-  return { success: true, work: workOut }
+  return { success: true, work }
 }
 
 export async function syncWorkAssignees(workId: string, userIds: string[]) {
   const user = await getCurrentUser()
   if (!user || !canWrite(user)) throw new Error('Non autorizzato')
 
-  const previousAssigneeIds = await getCurrentAssigneeIdsForWork(workId)
-  const unique = [...new Set(userIds.filter(Boolean))]
+  const before = await prisma.work.findUnique({
+    where: { id: workId },
+    select: {
+      assignedToUserId: true,
+      assignees: { select: { userId: true } },
+    },
+  })
+  if (!before) throw new Error('Lavoro non trovato')
+
+  const previousAssigneeIds = unionWorkAssigneeIds(
+    before.assignedToUserId,
+    before.assignees.map((a) => a.userId)
+  )
+  const resolved = resolveWorkAssigneeUpdate({
+    currentPrimaryId: before.assignedToUserId,
+    currentAssigneeIds: previousAssigneeIds,
+    assigneeUserIds: userIds,
+  })
 
   await prisma.$transaction(async (tx) => {
-    await tx.workAssignee.deleteMany({ where: { workId } })
-    if (unique.length > 0) {
-      await tx.workAssignee.createMany({
-        data: unique.map((userId) => ({ workId, userId, role: 'ASSIGNEE' })),
-      })
-    }
-    await tx.work.update({
-      where: { id: workId },
-      data: { assignedToUserId: unique[0] ?? null },
+    await syncWorkAssigneesInTransaction(tx, workId, resolved.nextIds, {
+      previousPrimaryId: before.assignedToUserId,
+      preferredPrimaryId: resolved.nextPrimaryId,
     })
 
     const full = await tx.work.findUniqueOrThrow({
       where: { id: workId },
       include: { client: true, category: true },
     })
-    const previousSet = new Set(previousAssigneeIds)
-    const newlyAdded = unique.filter((uid) => !previousSet.has(uid))
-    if (newlyAdded.length > 0) {
+    if (resolved.newlyAddedIds.length > 0) {
       await enqueueWorkNotifications(tx, {
         eventType: 'WORK_ASSIGNED',
         actor: { id: user.id, name: user.name },
         snapshot: buildWorkSnapshot(full),
-        recipientUserIds: newlyAdded,
+        recipientUserIds: resolved.newlyAddedIds,
       })
     }
   })
 
   scheduleWorkNotificationProcessing()
-  revalidatePath('/works')
-  revalidatePath('/profilo')
+  revalidateAssigneePaths([...previousAssigneeIds, ...resolved.nextIds])
   revalidatePath(`/works/${workId}`)
 }
 
@@ -230,27 +230,28 @@ export async function removeWorkAssignees(workId: string, userIds: string[]) {
   const toRemove = new Set(userIds.filter(Boolean))
   if (toRemove.size === 0) return
 
-  await prisma.workAssignee.deleteMany({
-    where: { workId, userId: { in: [...toRemove] } },
-  })
-
-  const work = await prisma.work.findUnique({
+  const before = await prisma.work.findUnique({
     where: { id: workId },
-    select: { assignedToUserId: true },
+    select: {
+      assignedToUserId: true,
+      assignees: { select: { userId: true } },
+    },
   })
-  if (work?.assignedToUserId && toRemove.has(work.assignedToUserId)) {
-    const first = await prisma.workAssignee.findFirst({
-      where: { workId },
-      select: { userId: true },
-    })
-    await prisma.work.update({
-      where: { id: workId },
-      data: { assignedToUserId: first?.userId ?? null },
-    })
-  }
+  if (!before) throw new Error('Lavoro non trovato')
 
-  revalidatePath('/works')
-  revalidatePath('/profilo')
+  const currentIds = unionWorkAssigneeIds(
+    before.assignedToUserId,
+    before.assignees.map((a) => a.userId)
+  )
+  const nextIds = currentIds.filter((id) => !toRemove.has(id))
+
+  await prisma.$transaction(async (tx) => {
+    await syncWorkAssigneesInTransaction(tx, workId, nextIds, {
+      previousPrimaryId: before.assignedToUserId,
+    })
+  })
+
+  revalidateAssigneePaths([...currentIds, ...nextIds])
   revalidatePath(`/works/${workId}`)
 }
 
@@ -262,16 +263,48 @@ export async function updateWork(id: string, data: unknown) {
   const deadlineDate = parseWorkDateField(validated.deadline ?? undefined)
   const startDateParsed = parseWorkDateField(validated.startDate ?? undefined)
   const { assigneeUserIds, startDate: _start, deadline: _deadline, ...workFields } = validated
+  const raw = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+  const assignedToUserIdProvided = Object.prototype.hasOwnProperty.call(raw, 'assignedToUserId')
+  const assigneeUserIdsProvided = Object.prototype.hasOwnProperty.call(raw, 'assigneeUserIds')
 
   const before = await loadWorkNotificationContext(id)
   if (!before) throw new Error('Lavoro non trovato')
-  const previousAssigneeIds = uniqueIds([
+  const previousAssigneeIds = unionWorkAssigneeIds(
     before.assignedToUserId,
-    ...before.assignees.map((a) => a.userId),
-  ])
+    before.assignees.map((a) => a.userId)
+  )
   const previousStatus = before.status
 
+  const resolved = resolveWorkAssigneeUpdate({
+    currentPrimaryId: before.assignedToUserId,
+    currentAssigneeIds: previousAssigneeIds,
+    assigneeUserIds: assigneeUserIdsProvided ? (assigneeUserIds ?? []) : undefined,
+    assignedToUserId: workFields.assignedToUserId ?? null,
+    assignedToUserIdProvided,
+  })
+
   const work = await prisma.$transaction(async (tx) => {
+    // Protezione concorrente: se le assegnazioni sono cambiate sotto di noi, interrompi.
+    const fresh = await tx.work.findUnique({
+      where: { id },
+      select: {
+        assignedToUserId: true,
+        assignees: { select: { userId: true } },
+        updatedAt: true,
+      },
+    })
+    if (!fresh) throw new Error('Lavoro non trovato')
+    const freshIds = unionWorkAssigneeIds(
+      fresh.assignedToUserId,
+      fresh.assignees.map((a) => a.userId)
+    )
+    if (
+      freshIds.length !== previousAssigneeIds.length ||
+      freshIds.some((uid) => !previousAssigneeIds.includes(uid))
+    ) {
+      throw new Error('Assegnazioni aggiornate da un altro utente. Ricarica e riprova.')
+    }
+
     await applyDeadlineChangeInTransaction(tx, {
       workId: id,
       newDeadline: deadlineDate,
@@ -283,22 +316,15 @@ export async function updateWork(id: string, data: unknown) {
         categoryId: workFields.categoryId,
         status: workFields.status,
         priority: workFields.priority ?? null,
-        assignedToUserId: workFields.assignedToUserId ?? null,
+        // Primary sync happens via syncWorkAssigneesInTransaction below.
         ...(startDateParsed ? { startDate: startDateParsed } : {}),
       },
     })
 
-    if (assigneeUserIds !== undefined) {
-      const unique = [...new Set(assigneeUserIds.filter(Boolean))]
-      await tx.workAssignee.deleteMany({ where: { workId: id } })
-      if (unique.length > 0) {
-        await tx.workAssignee.createMany({
-          data: unique.map((userId) => ({ workId: id, userId, role: 'ASSIGNEE' })),
-        })
-      }
-      await tx.work.update({
-        where: { id },
-        data: { assignedToUserId: unique[0] ?? workFields.assignedToUserId ?? null },
+    if (resolved.changed || assigneeUserIdsProvided || assignedToUserIdProvided) {
+      await syncWorkAssigneesInTransaction(tx, id, resolved.nextIds, {
+        previousPrimaryId: before.assignedToUserId,
+        preferredPrimaryId: resolved.nextPrimaryId,
       })
     }
 
@@ -311,12 +337,10 @@ export async function updateWork(id: string, data: unknown) {
       },
     })
 
-    const currentAssigneeIds = uniqueIds([
+    const currentAssigneeIds = unionWorkAssigneeIds(
       full.assignedToUserId,
-      ...full.assignees.map((a) => a.userId),
-    ])
-    const previousSet = new Set(previousAssigneeIds)
-    const newlyAdded = currentAssigneeIds.filter((uid) => !previousSet.has(uid))
+      full.assignees.map((a) => a.userId)
+    )
     const actor = { id: user.id, name: user.name }
 
     const statusEvent = resolveStatusChangeEventType(previousStatus, full.status)
@@ -332,12 +356,12 @@ export async function updateWork(id: string, data: unknown) {
       })
     }
 
-    if (newlyAdded.length > 0) {
+    if (resolved.newlyAddedIds.length > 0) {
       await enqueueWorkNotifications(tx, {
         eventType: 'WORK_ASSIGNED',
         actor,
         snapshot: buildWorkSnapshot(full),
-        recipientUserIds: newlyAdded,
+        recipientUserIds: resolved.newlyAddedIds,
       })
     }
 
@@ -346,8 +370,7 @@ export async function updateWork(id: string, data: unknown) {
 
   scheduleWorkNotificationProcessing()
 
-  revalidatePath('/works')
-  revalidatePath('/profilo')
+  revalidateAssigneePaths([...previousAssigneeIds, ...resolved.nextIds])
   revalidatePath(`/works/${id}`)
   revalidatePath(`/clients/${validated.clientId}`)
   return { success: true, work }
@@ -533,7 +556,7 @@ export async function updateWorkFromPed(workId: string, payload: unknown) {
     ? (parsed.deadline ?? '')
     : (current.deadline ? current.deadline.toISOString().slice(0, 10) : '')
 
-  const result = await updateWork(workId, {
+  const updatePayload: Record<string, unknown> = {
     title: parsed.title ?? current.title,
     description: parsed.description !== undefined ? (parsed.description ?? '') : (current.description ?? ''),
     clientId: current.clientId,
@@ -541,11 +564,30 @@ export async function updateWorkFromPed(workId: string, payload: unknown) {
     status: parsed.status ?? current.status,
     priority: parsed.priority !== undefined ? (parsed.priority ?? undefined) : (current.priority ?? undefined),
     deadline: mergedDeadline,
-    assignedToUserId:
-      parsed.assignedToUserId !== undefined ? parsed.assignedToUserId : (current.assignedToUserId ?? null),
-    assigneeUserIds:
-      parsed.assigneeUserIds !== undefined ? parsed.assigneeUserIds : current.assignees.map((a) => a.userId),
-  })
+  }
+
+  // Solo se il client PED invia assegnazioni: sync esplicito.
+  // Altrimenti omettere preserva le relazioni (niente overwrite da assignedToUserId singolo).
+  if (parsed.assigneeUserIds !== undefined) {
+    updatePayload.assigneeUserIds = parsed.assigneeUserIds
+    updatePayload.assignedToUserId = parsed.assignedToUserId !== undefined
+      ? parsed.assignedToUserId
+      : (parsed.assigneeUserIds[0] ?? null)
+  } else if (parsed.assignedToUserId !== undefined) {
+    // Legacy PED single-select: sostituisci il primario nell'insieme esistente.
+    const currentIds = unionWorkAssigneeIds(
+      current.assignedToUserId,
+      current.assignees.map((a) => a.userId)
+    )
+    const withoutOldPrimary = currentIds.filter((id) => id !== current.assignedToUserId)
+    const next = parsed.assignedToUserId
+      ? uniqueIds([...withoutOldPrimary, parsed.assignedToUserId])
+      : withoutOldPrimary
+    updatePayload.assigneeUserIds = next
+    updatePayload.assignedToUserId = parsed.assignedToUserId
+  }
+
+  const result = await updateWork(workId, updatePayload)
 
   revalidatePath('/ped')
   return result
@@ -605,10 +647,7 @@ export async function getWorks(filters?: {
   }
 
   if (filters?.assignedUserId) {
-    where.OR = [
-      { assignedToUserId: filters.assignedUserId },
-      { assignees: { some: { userId: filters.assignedUserId } } },
-    ]
+    Object.assign(where, workAssignedToUserWhere(filters.assignedUserId))
   }
 
   applyWorkDeadlineFilter(where, filters?.deadlineFilter)
@@ -630,6 +669,12 @@ export async function getWorks(filters?: {
       client: { select: { id: true, name: true } },
       category: { select: { id: true, name: true } },
       assignedTo: { select: { id: true, name: true } },
+      assignees: {
+        select: {
+          userId: true,
+          user: { select: { id: true, name: true } },
+        },
+      },
       steps: { select: { status: true } },
     },
     orderBy: [

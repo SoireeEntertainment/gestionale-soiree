@@ -115,7 +115,10 @@ const getUserWorkload = defineTool({
       ? await getDashboardWorkStats(user.id)
       : await (async () => {
           const works = await prisma.work.findMany({
-            where: { assignedToUserId: user.id, status: { in: ACTIVE_WORK_STATUSES } },
+            where: {
+              OR: [{ assignedToUserId: user.id }, { assignees: { some: { userId: user.id } } }],
+              status: { in: ACTIVE_WORK_STATUSES },
+            },
             select: { category: { select: { name: true } } },
           })
           const map: Record<string, number> = {}

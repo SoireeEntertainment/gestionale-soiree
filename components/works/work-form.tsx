@@ -7,11 +7,12 @@ import { createWork, updateWork } from '@/app/actions/works'
 import { createClient } from '@/app/actions/clients'
 import { Button } from '@/components/ui/button'
 import { LoadingButton } from '@/components/ui/loading-button'
-import { UserSelect } from '@/components/ui/user-select'
+import { WorkAssigneeMultiSelect } from '@/components/works/work-assignee-multi-select'
 import { showToast } from '@/lib/toast'
 import { measureAction } from '@/lib/measure-action'
 import { WORK_STATUS_META } from '@/lib/work-status'
 import { dbDateToDateOnly, formatDateOnly } from '@/lib/timeline-dates'
+import { unionWorkAssigneeIds } from '@/lib/work-assignees'
 
 export type WorkFormPrefill = {
   clientId?: string
@@ -28,6 +29,8 @@ interface WorkFormProps {
   clients: Client[]
   categories: Category[]
   users: User[]
+  /** Unione effettiva assegnatari (primario + WorkAssignee) in modifica. */
+  initialAssigneeUserIds?: string[]
   clientId?: string
   categoryId?: string
   prefill?: WorkFormPrefill
@@ -39,6 +42,7 @@ export function WorkForm({
   clients,
   categories,
   users,
+  initialAssigneeUserIds = [],
   clientId: initialClientId,
   categoryId: initialCategoryId,
   prefill,
@@ -75,7 +79,9 @@ export function WorkForm({
     deadline: work?.deadline
       ? dbDateToDateOnly(work.deadline)
       : prefill?.deadline || '',
-    assignedToUserId: work?.assignedToUserId || null,
+    assigneeUserIds: work
+      ? unionWorkAssigneeIds(work.assignedToUserId, initialAssigneeUserIds)
+      : ([] as string[]),
   })
   const [formData, setFormData] = useState(buildInitialFormData)
 
@@ -120,9 +126,16 @@ export function WorkForm({
 
     try {
       const data = {
-        ...formData,
-        deadline: formData.deadline || undefined,
+        title: formData.title,
+        description: formData.description,
+        clientId: formData.clientId,
+        categoryId: formData.categoryId,
+        status: formData.status,
         priority: formData.priority || undefined,
+        startDate: formData.startDate,
+        deadline: formData.deadline || undefined,
+        assigneeUserIds: formData.assigneeUserIds,
+        assignedToUserId: formData.assigneeUserIds[0] ?? null,
       }
 
       if (work) {
@@ -374,10 +387,10 @@ export function WorkForm({
       </div>
 
       <div>
-        <UserSelect
+        <WorkAssigneeMultiSelect
           users={users}
-          value={formData.assignedToUserId}
-          onChange={(value) => setFormData({ ...formData, assignedToUserId: value })}
+          value={formData.assigneeUserIds}
+          onChange={(assigneeUserIds) => setFormData({ ...formData, assigneeUserIds })}
           label="Assegnato a"
         />
       </div>

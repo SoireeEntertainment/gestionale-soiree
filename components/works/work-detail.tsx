@@ -15,6 +15,7 @@ import { WorkChecklistSection } from './work-checklist-section'
 import { WorkDueDateHistory } from './work-due-date-history'
 import { dbDateToDateOnly, getWorkEffectiveStartDate } from '@/lib/timeline-dates'
 import type { CurrentUser } from '@/lib/auth-dev'
+import { unionWorkAssigneeIds } from '@/lib/work-assignees'
 
 type DueDateHistoryEntry = {
   id: string
@@ -63,8 +64,11 @@ export function WorkDetail({ work, clients, categories, users, currentUser, assi
   const router = useRouter()
   const [isEditOpen, setIsEditOpen] = useState(false)
 
-  const isAssigned =
-    work.assignedToUserId === currentUser.id || assigneeUserIds.includes(currentUser.id)
+  const effectiveAssigneeIds = unionWorkAssigneeIds(work.assignedToUserId, assigneeUserIds)
+  const assigneeNames = effectiveAssigneeIds
+    .map((id) => users.find((u) => u.id === id)?.name)
+    .filter((n): n is string => !!n)
+  const isAssigned = effectiveAssigneeIds.includes(currentUser.id)
   const canAdmin = currentUser.role === 'ADMIN'
   const canManage = canAdmin || isAssigned
 
@@ -107,6 +111,7 @@ export function WorkDetail({ work, clients, categories, users, currentUser, assi
                   clients={clients}
                   categories={categories}
                   users={users}
+                  initialAssigneeUserIds={effectiveAssigneeIds}
                   onSuccess={() => setIsEditOpen(false)}
                 />
               </DialogContent>
@@ -162,12 +167,12 @@ export function WorkDetail({ work, clients, categories, users, currentUser, assi
                 </span>
               </div>
             )}
-            {work.assignedTo && (
-              <div>
-                <div className="text-sm text-white/50 mb-1">Assegnato a</div>
-                <span className="text-white">{work.assignedTo.name}</span>
-              </div>
-            )}
+            <div>
+              <div className="text-sm text-white/50 mb-1">Assegnato a</div>
+              <span className="text-white">
+                {assigneeNames.length > 0 ? assigneeNames.join(', ') : 'Non assegnato'}
+              </span>
+            </div>
           </div>
 
           {work.sourceDailyTask ? (
