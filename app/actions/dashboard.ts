@@ -3,6 +3,7 @@
 import { getCurrentUser } from '@/lib/auth-dev'
 import { prisma } from '@/lib/prisma'
 import { MAX_LAVORI_TOTALI } from '@/lib/dashboard-types'
+import { workAssignedToUserWhere } from '@/lib/work-assignees'
 
 const ACTIVE_WORK_STATUSES = ['TODO', 'IN_PROGRESS', 'IN_REVIEW', 'WAITING_CLIENT', 'PAUSED']
 
@@ -53,7 +54,7 @@ export async function getDashboardWorkStats(
 
   const works = await prisma.work.findMany({
     where: {
-      assignedToUserId: userId,
+      ...workAssignedToUserWhere(userId),
       status: { in: ACTIVE_WORK_STATUSES },
     },
     select: { categoryId: true, category: { select: { name: true } } },

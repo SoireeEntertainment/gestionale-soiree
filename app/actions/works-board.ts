@@ -57,7 +57,7 @@ export type WorksBoardData = {
   archiveCount: number
 }
 
-function toBoardCard(work: {
+type BoardWorkSource = {
   id: string
   title: string
   status: string
@@ -67,11 +67,30 @@ function toBoardCard(work: {
   assignedToUserId: string | null
   client: { id: string; name: string }
   category: { id: string; name: string }
-  assignees: { userId: string }[]
-}): BoardWorkCard {
+  assignedTo?: { id: string; name: string } | null
+  assignees: Array<{ userId: string; user?: { id?: string; name: string } | null }>
+}
+
+function toBoardCard(work: BoardWorkSource, nameById?: Map<string, string>): BoardWorkCard {
   const today = todayDateOnlyRome()
   const deadline = work.deadline ? dbDateToDateOnly(work.deadline) : null
   const status = normalizeWorkStatus(work.status) ?? work.status
+  const assigneeUserIds = [
+    ...new Set(
+      [work.assignedToUserId, ...work.assignees.map((a) => a.userId)].filter(
+        (id): id is string => !!id
+      )
+    ),
+  ]
+  const assignees = assigneeUserIds.map((id) => {
+    const fromRelation = work.assignees.find((a) => a.userId === id)?.user
+    const name =
+      fromRelation?.name ||
+      (work.assignedTo?.id === id ? work.assignedTo.name : undefined) ||
+      nameById?.get(id) ||
+      'Utente'
+    return { id, name }
+  })
   return {
     id: work.id,
     title: work.title,
@@ -82,33 +101,14 @@ function toBoardCard(work: {
     categoryId: work.categoryId,
     categoryName: work.category.name,
     assignedToUserId: work.assignedToUserId,
-    assigneeUserIds: [
-      ...new Set(
-        [work.assignedToUserId, ...work.assignees.map((a) => a.userId)].filter(
-          (id): id is string => !!id
-        )
-      ),
-    ],
+    assigneeUserIds,
+    assignees,
     isOverdue: computeIsOverdue(deadline, status, today),
   }
 }
 
-function toArchiveCard(
-  work: {
-    id: string
-    title: string
-    status: string
-    deadline: Date | null
-    clientId: string
-    categoryId: string
-    assignedToUserId: string | null
-    client: { id: string; name: string }
-    category: { id: string; name: string }
-    assignees: { userId: string; user?: { name: string } | null }[]
-  },
-  nameById: Map<string, string>
-): ArchiveWorkCard {
-  const base = toBoardCard(work)
+function toArchiveCard(work: BoardWorkSource, nameById: Map<string, string>): ArchiveWorkCard {
+  const base = toBoardCard(work, nameById)
   const ids = base.assigneeUserIds
   const assigneeNames = ids
     .map((id) => nameById.get(id) ?? work.assignees.find((a) => a.userId === id)?.user?.name ?? '')
@@ -126,7 +126,8 @@ const boardWorkSelect = {
   assignedToUserId: true,
   client: { select: { id: true, name: true } },
   category: { select: { id: true, name: true } },
-  assignees: { select: { userId: true } },
+  assignedTo: { select: { id: true, name: true } },
+  assignees: { select: { userId: true, user: { select: { id: true, name: true } } } },
 } as const
 
 async function countWorksByBucket() {
@@ -173,7 +174,7 @@ export async function getWorksPersonBoard(
   ])
   const team = matchBoardTeamUser(users)
   const teamIds = new Set(team.map((t) => t.userId))
-  const cards = works.map(toBoardCard)
+  const cards = works.map((work) => toBoardCard(work))
 
   const columns: WorksBoardColumn[] = team.map((member) => {
     const memberWorks = sortBoardWorksByDeadline(
@@ -281,7 +282,7 @@ export async function getWorksStatusBoardForUser(
     }),
   ])
 
-  const cards = sortBoardWorksByDeadline(works.map(toBoardCard))
+  const cards = sortBoardWorksByDeadline(works.map((work) => toBoardCard(work)))
   const columns = WORKS_STATUS_BOARD_COLUMNS.map((status) => {
     const columnWorks = cards.filter((work) => (normalizeWorkStatus(work.status) ?? work.status) === status)
     return {

@@ -67,6 +67,8 @@ export type BoardWorkCard = {
   categoryName: string
   assignedToUserId: string | null
   assigneeUserIds: string[]
+  /** Nomi/iniziali per avatar multipli sulla card. */
+  assignees: { id: string; name: string }[]
   isOverdue: boolean
 }
 

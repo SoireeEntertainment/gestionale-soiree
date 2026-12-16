@@ -17,6 +17,7 @@ import {
 import type { WorkStatus } from '@/lib/work-status'
 import { WorkStatusMenu } from '@/components/works/work-status-menu'
 import { cn } from '@/lib/utils'
+import { assigneeInitials } from '@/lib/work-assignees'
 
 function formatDeadlineShort(deadline: string | null): string {
   if (!deadline) return 'Senza scadenza'
@@ -221,13 +222,33 @@ export function WorkBoardCardContent({
         </div>
       </div>
 
-      <WorkStatusMenu
-        status={work.status}
-        disabled={dragging || !onStatusChange}
-        pending={pending}
-        onSelect={onStatusChange ? (status) => onStatusChange(work, status) : undefined}
-        className="text-[10px] px-1.5 py-0.5"
-      />
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <WorkStatusMenu
+          status={work.status}
+          disabled={dragging || !onStatusChange}
+          pending={pending}
+          onSelect={onStatusChange ? (status) => onStatusChange(work, status) : undefined}
+          className="text-[10px] px-1.5 py-0.5"
+        />
+        {work.assignees.length > 0 ? (
+          <div className="flex items-center -space-x-1.5" title={work.assignees.map((a) => a.name).join(', ')}>
+            {work.assignees.slice(0, 3).map((a) => (
+              <span
+                key={a.id}
+                title={a.name}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[#14171c] bg-accent/15 text-[9px] font-semibold text-accent"
+              >
+                {assigneeInitials(a.name)}
+              </span>
+            ))}
+            {work.assignees.length > 3 ? (
+              <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full border border-[#14171c] bg-white/10 px-1 text-[9px] font-semibold text-white/70">
+                +{work.assignees.length - 3}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     </article>
   )
 }

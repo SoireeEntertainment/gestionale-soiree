@@ -23,6 +23,7 @@ function card(partial: Partial<BoardWorkCard> & Pick<BoardWorkCard, 'id' | 'titl
     categoryName: 'Web',
     assignedToUserId: 'u1',
     assigneeUserIds: ['u1'],
+    assignees: [{ id: 'u1', name: 'User 1' }],
     isOverdue: false,
     ...partial,
   }

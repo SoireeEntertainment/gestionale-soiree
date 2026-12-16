@@ -10,6 +10,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { sortWorksByColumn, sortWorksDefault, type WorkSortBy, type WorkSortDirection } from '@/lib/work-sorting'
 import { calculateWorkStepProgress } from '@/lib/work-step-progress'
 import type { WorksFiltersState } from './works-filters'
+import { formatAssignees, unionWorkAssigneeIds } from '@/lib/work-assignees'
 
 type WorkRow = {
   id: string
@@ -18,8 +19,21 @@ type WorkRow = {
   status: string
   client: { id: string; name: string }
   category: { id: string; name: string }
+  assignedToUserId?: string | null
   assignedTo?: { id: string; name: string } | null
+  assignees?: { userId: string; user: { id: string; name: string } }[]
   steps?: { status: string }[]
+}
+
+function workAssigneeLabel(work: WorkRow): string {
+  const ids = unionWorkAssigneeIds(
+    work.assignedToUserId ?? work.assignedTo?.id,
+    (work.assignees ?? []).map((a) => a.userId)
+  )
+  const byId = new Map<string, string>()
+  if (work.assignedTo) byId.set(work.assignedTo.id, work.assignedTo.name)
+  for (const a of work.assignees ?? []) byId.set(a.user.id, a.user.name)
+  return formatAssignees(ids.map((id) => ({ id, name: byId.get(id) ?? 'Utente' })))
 }
 
 interface WorksTableProps {
@@ -130,7 +144,7 @@ export function WorksTable({ works, returnTo, filters }: WorksTableProps) {
                       <span className="text-white/50 text-xs">—</span>
                     )}
                   </td>
-                  <td className="px-6 py-4 text-white/70">{work.assignedTo?.name || '-'}</td>
+                  <td className="px-6 py-4 text-white/70">{workAssigneeLabel(work)}</td>
                   <td className="px-6 py-4 text-right">
                     <Link
                       href={`/works/${work.id}?returnTo=${encodeURIComponent(returnTo)}`}
@@ -181,7 +195,7 @@ export function WorksTable({ works, returnTo, filters }: WorksTableProps) {
                 </div>
                 <div className="flex gap-2 min-w-0">
                   <dt className="shrink-0 text-white/45">Assegnato</dt>
-                  <dd className="min-w-0 break-words">{work.assignedTo?.name || '—'}</dd>
+                  <dd className="min-w-0 break-words">{workAssigneeLabel(work)}</dd>
                 </div>
               </dl>
               {stepProgress.total > 0 && (

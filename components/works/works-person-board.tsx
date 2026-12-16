@@ -341,6 +341,13 @@ export function WorksPersonBoard({
           ? targetColumn.userId
           : work.assignedToUserId,
       assigneeUserIds: nextAssigneeIds,
+      assignees: nextAssigneeIds.map((id) => {
+        if (id === targetColumn.userId) {
+          return { id, name: targetColumn.name }
+        }
+        const prev = work.assignees.find((a) => a.id === id)
+        return prev ?? { id, name: 'Utente' }
+      }),
     }
 
     setData((prev) => {

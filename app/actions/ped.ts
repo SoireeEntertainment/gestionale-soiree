@@ -90,7 +90,13 @@ export async function getAssignedWorkDeadlinesForPed(
       clientId: w.clientId,
       categoryId: w.categoryId,
       assignedToUserId: w.assignedToUserId ?? null,
-      assigneeUserIds: w.assignees.map((a) => a.userId),
+      assigneeUserIds: [
+        ...new Set(
+          [w.assignedToUserId, ...w.assignees.map((a) => a.userId)].filter(
+            (id): id is string => !!id
+          )
+        ),
+      ],
       client: w.client,
       category: w.category,
     }))
